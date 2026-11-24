@@ -135,6 +135,10 @@ pub fn auto_sync(sh: &Shared) -> usize {
 pub struct CloudSuggestion {
     pub name: String,
     pub path: String,
+    /// "cloud" (a company's sync service) or "p2p" (Syncthing, device-to-device).
+    pub kind: &'static str,
+    /// Safety hint shown next to the suggestion, if any.
+    pub note: Option<String>,
 }
 
 /// Well-known cloud sync folders that exist on this PC. Only existing
@@ -167,8 +171,118 @@ pub fn suggest_cloud_folders() -> Vec<CloudSuggestion> {
         }
         let path = p.to_string_lossy().to_string();
         if !out.iter().any(|s| s.path.eq_ignore_ascii_case(&path)) {
-            out.push(CloudSuggestion { name, path });
+            out.push(CloudSuggestion { name, path, kind: "cloud", note: None });
+        }
+    }
+    // Decentralized option: Syncthing folders shared between the user's own devices.
+    for f in syncthing_folders() {
+        if !out.iter().any(|s| s.path.eq_ignore_ascii_case(&f.path)) {
+            out.insert(0, f);
         }
     }
     out
+}
+
+// ------------------------------------------------------------------ Syncthing (decentralized)
+
+/// Location of Syncthing's configuration on Windows.
+fn syncthing_config_path() -> Option<PathBuf> {
+    // Development builds only: test against a fake Syncthing config.
+    #[cfg(debug_assertions)]
+    if let Ok(p) = std::env::var("DUOVERROU_DEV_SYNCTHING_CONFIG") {
+        let p = PathBuf::from(p);
+        return p.is_file().then_some(p);
+    }
+    let p = PathBuf::from(std::env::var("LOCALAPPDATA").ok()?).join("Syncthing").join("config.xml");
+    p.is_file().then_some(p)
+}
+
+pub fn syncthing_installed() -> bool {
+    syncthing_config_path().is_some()
+}
+
+fn xml_attr(tag: &str, name: &str) -> Option<String> {
+    let key = format!(" {name}=\"");
+    let start = tag.find(&key)? + key.len();
+    let end = tag[start..].find('"')? + start;
+    Some(
+        tag[start..end]
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
+/// Parse `<folder ...>` elements from a Syncthing config.xml into
+/// (label, path, type). Read-only: Syncthing's configuration is never changed.
+pub fn parse_syncthing_folders(xml: &str, home: &Path) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find("<folder ") {
+        let after = &rest[i..];
+        let Some(end) = after.find('>') else { break };
+        let tag = &after[..end];
+        rest = &after[end..];
+        let Some(mut path) = xml_attr(tag, "path") else { continue };
+        if let Some(stripped) = path.strip_prefix('~') {
+            path = home.join(stripped.trim_start_matches(['/', '\\'])).to_string_lossy().to_string();
+        }
+        let label = xml_attr(tag, "label").filter(|l| !l.is_empty()).or_else(|| xml_attr(tag, "id")).unwrap_or_default();
+        let kind = xml_attr(tag, "type").unwrap_or_else(|| "sendreceive".into());
+        out.push((label, path, kind));
+    }
+    out
+}
+
+const SYNCTHING_TIP: &str = "Tip: in Syncthing set this folder to \"Send Only\" on this PC, and to \"Receive Only\" with File Versioning on your other devices, so a mistake or ransomware elsewhere can't delete your backups.";
+
+fn syncthing_folders() -> Vec<CloudSuggestion> {
+    let Some(cfg) = syncthing_config_path() else { return Vec::new() };
+    let Ok(xml) = std::fs::read_to_string(cfg) else { return Vec::new() };
+    let home = std::env::var("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+    parse_syncthing_folders(&xml, &home)
+        .into_iter()
+        // A receive-only folder on this PC cannot carry our backups outward.
+        .filter(|(_, path, kind)| Path::new(path).is_dir() && kind != "receiveonly" && kind != "receiveencrypted")
+        .map(|(label, path, kind)| CloudSuggestion {
+            name: format!("Syncthing · {label}"),
+            path,
+            kind: "p2p",
+            note: (kind == "sendreceive").then(|| SYNCTHING_TIP.to_string()),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_syncthing_folders;
+    use std::path::Path;
+
+    #[test]
+    fn parses_syncthing_folders() {
+        let xml = r#"<configuration version="37">
+  <folder id="abcd-1234" label="Default Folder" path="C:\Users\alex\Sync" type="sendreceive" rescanIntervalS="3600">
+    <device id="X"></device>
+  </folder>
+  <folder id="dv" label="" path="~\DuoVerrou Backups" type="sendonly"></folder>
+  <folder id="r" label="Phone &amp; PC" path="D:\Shared" type="receiveonly"></folder>
+  <device id="X" name="phone"></device>
+</configuration>"#;
+        let f = parse_syncthing_folders(xml, Path::new(r"C:\Users\alex"));
+        assert_eq!(f.len(), 3);
+        assert_eq!(f[0], ("Default Folder".into(), r"C:\Users\alex\Sync".into(), "sendreceive".into()));
+        assert_eq!(f[1].0, "dv"); // empty label falls back to the folder id
+        assert_eq!(f[1].1, r"C:\Users\alex\DuoVerrou Backups"); // ~ expanded
+        assert_eq!(f[2].0, "Phone & PC"); // XML entities decoded
+        assert_eq!(f[2].2, "receiveonly");
+    }
+
+    #[test]
+    fn ignores_garbage() {
+        assert!(parse_syncthing_folders("<folder broken", Path::new(r"C:\")).is_empty());
+        assert!(parse_syncthing_folders("", Path::new(r"C:\")).is_empty());
+        assert!(parse_syncthing_folders(r#"<folder id="x">"#, Path::new(r"C:\")).is_empty());
+    }
 }

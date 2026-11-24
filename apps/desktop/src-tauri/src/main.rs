@@ -65,6 +65,7 @@ fn main() {
             commands::backup_status,
             commands::sync_backups_now,
             commands::suggest_cloud_folders,
+            commands::syncthing_installed,
             commands::add_backup_folder,
             commands::remove_backup_folder,
             commands::restore_from_folder,

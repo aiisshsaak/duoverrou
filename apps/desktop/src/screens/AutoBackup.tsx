@@ -15,12 +15,14 @@ export function AutoBackupCard() {
   const [st, setSt] = useState<BackupStatus | null>(null);
   const [suggest, setSuggest] = useState<CloudSuggestion[]>([]);
   const [busy, setBusy] = useState(false);
+  const [syncthing, setSyncthing] = useState(false);
   const toast = useToast();
 
   const load = useCallback(() => api.backupStatus().then(setSt).catch(() => {}), []);
   useEffect(() => {
     load();
-    api.cloudSuggestions().then(setSuggest).catch(() => {});
+    const refreshSuggestions = () => { api.cloudSuggestions().then(setSuggest).catch(() => {}); api.syncthingInstalled().then(setSyncthing).catch(() => {}); };
+    refreshSuggestions();
     const i = setInterval(load, 2000);
     return () => clearInterval(i);
   }, [load]);
@@ -43,6 +45,9 @@ export function AutoBackupCard() {
   const usb = st.targets.filter((t) => t.kind === "usb");
   const folders = st.targets.filter((t) => t.kind === "folder");
   const unusedSuggestions = suggest.filter((c) => !s.backup_folders.some((f) => f.toLowerCase() === c.path.toLowerCase()));
+  const p2p = unusedSuggestions.filter((c) => c.kind === "p2p");
+  const cloud = unusedSuggestions.filter((c) => c.kind === "cloud");
+  const recheck = () => { api.cloudSuggestions().then(setSuggest).catch(() => {}); api.syncthingInstalled().then(setSyncthing).catch(() => {}); };
 
   return (
     <div className="card" style={{ marginBottom: 14 }}>
@@ -59,7 +64,7 @@ export function AutoBackupCard() {
           {!s.cloud_backup && <Icon name="check" />}
         </button>
         <button type="button" className={`drive-option ${s.cloud_backup ? "selected" : ""}`} onClick={() => save({ cloud_backup: true })}>
-          <Icon name="globe" size={22} /><div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>USB sticks + cloud folders</div><div className="small muted">Also saved in OneDrive, Google Drive, Dropbox… Survives a lost house or PC.</div></div>
+          <Icon name="globe" size={22} /><div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>USB sticks + online copies</div><div className="small muted">Also copied to your other devices (Syncthing, no company involved) or to a cloud service. Survives a lost house or PC.</div></div>
           {s.cloud_backup && <Icon name="check" />}
         </button>
       </div>
@@ -85,16 +90,39 @@ export function AutoBackupCard() {
 
       {s.cloud_backup && <>
         <div className="divider" />
-        <h3 style={{ fontSize: 13 }}>Cloud folders <span className="muted small">({s.backup_folders.length} of 5)</span></h3>
-        <p className="small muted" style={{ marginTop: -6 }}>Pick a folder that your cloud app (OneDrive, Google Drive, Dropbox, MEGA, Proton Drive…) keeps in sync. DuoVerrou writes one encrypted file there; your cloud app uploads it.</p>
+        <h3 style={{ fontSize: 13 }}>Online copies <span className="muted small">({s.backup_folders.length} of 5 folders)</span></h3>
         {folders.map((t) => <TargetRow key={t.path} t={t} onRemove={async () => { await api.removeBackupFolder(t.path); load(); }} />)}
-        {s.backup_folders.length < 5 && (
-          <div className="row" style={{ flexWrap: "wrap", marginTop: 8 }}>
-            {unusedSuggestions.map((c) => <button key={c.path} className="btn sm" onClick={() => addFolder(c.path)}><Icon name="plus" size={14} />Use {c.name}</button>)}
-            <button className="btn sm" onClick={async () => addFolder(await pickFolder("Choose a cloud-synced folder for DuoVerrou backups"))}><Icon name="plus" size={14} />Choose another folder…</button>
+
+        <div className="card" style={{ background: "var(--bg-2)", marginTop: 12 }}>
+          <div className="row" style={{ marginBottom: 6 }}><Icon name="usb" size={16} /><b>Decentralized — your own devices</b><span className="tag live">No company</span></div>
+          <p className="small muted" style={{ marginTop: 0 }}>With <b>Syncthing</b> (free, open source), your PC, phone and other computers copy the backup directly to each other. No account, no server, no company in the middle.</p>
+          {!syncthing ? (
+            <ol className="small" style={{ margin: "0 0 10px", paddingLeft: 18, color: "var(--text-2)" }}>
+              <li>Install Syncthing on this PC and on your other devices (website: <span className="mono selectable">syncthing.net</span>; on Windows, “Syncthing Tray” is the easiest).</li>
+              <li>In Syncthing, share a folder between your devices, e.g. “DuoVerrou Backups”.</li>
+              <li>Come back here and press <b>Check again</b>, then choose that folder.</li>
+            </ol>
+          ) : p2p.length === 0 ? (
+            <p className="small muted">Syncthing is installed. Share a folder with your other devices in Syncthing, then press <b>Check again</b>, or use “Choose another folder…”.</p>
+          ) : null}
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            {s.backup_folders.length < 5 && p2p.map((c) => <button key={c.path} className="btn sm" title={c.path} onClick={() => addFolder(c.path)}><Icon name="plus" size={14} />Use {c.name}</button>)}
+            <button className="btn sm ghost" onClick={recheck}><Icon name="refresh" size={14} />Check again</button>
           </div>
-        )}
-        <div className="banner info" style={{ marginTop: 12 }}><Icon name="info" /><div className="b-text">The cloud company only ever receives scrambled data. Without one of your USB keys plus your passphrase, or your paper recovery code, the file is useless. Keep the recovery code offline.</div></div>
+          {p2p.some((c) => c.note) && <p className="small" style={{ color: "var(--warn)", marginBottom: 0 }}>{p2p.find((c) => c.note)!.note}</p>}
+        </div>
+
+        <div className="card" style={{ background: "var(--bg-2)", marginTop: 10 }}>
+          <div className="row" style={{ marginBottom: 6 }}><Icon name="globe" size={16} /><b>Cloud services</b></div>
+          <p className="small muted" style={{ marginTop: 0 }}>OneDrive, Google Drive, Dropbox, MEGA, Proton Drive… DuoVerrou writes one encrypted file into their folder and their app uploads it.</p>
+          {s.backup_folders.length < 5 && (
+            <div className="row" style={{ flexWrap: "wrap" }}>
+              {cloud.map((c) => <button key={c.path} className="btn sm" title={c.path} onClick={() => addFolder(c.path)}><Icon name="plus" size={14} />Use {c.name}</button>)}
+              <button className="btn sm" onClick={async () => addFolder(await pickFolder("Choose a synced folder (Syncthing or cloud) for DuoVerrou backups"))}><Icon name="plus" size={14} />Choose another folder…</button>
+            </div>
+          )}
+        </div>
+        <div className="banner info" style={{ marginTop: 12 }}><Icon name="info" /><div className="b-text">Every online copy is scrambled. Without one of your USB keys plus your passphrase, or your paper recovery code, the file is useless to whoever stores it. Keep the recovery code offline.</div></div>
       </>}
     </div>
   );

@@ -91,3 +91,10 @@ Not yet done: real USB hardware, a release build, the Windows lock / sleep trigg
 - USB-B was unplugged, the vault changed, and USB-B was plugged back in. The backup refreshed about 1 s later (20 KB → 28 KB, matching the vault).
 - The cloud-folder section appears, and the OneDrive suggestion was detected (not clicked, to keep test data out of the real cloud). The native folder picker opens and cancels cleanly.
 - **Not verified in the GUI:** adding a folder through the picker (the automation cannot type into it). The folder write and restore are covered by `folder_backup_roundtrip_and_no_plaintext`.
+
+**2026-11-24: decentralized backups** (dev build, simulated USB, fake Syncthing config via `DUOVERROU_DEV_SYNCTHING_CONFIG`):
+- "USB sticks + online copies" shows the **Decentralized — your own devices** group first. It detected the Syncthing folder and showed the Send Only / Receive Only safety tip.
+- Clicking "Use Syncthing · DuoVerrou Backups" added the folder ("1 of 5"), immediately wrote `DUOVERROU-<id>.dvbackup` and showed "Up to date". This was also the first GUI test of adding a folder.
+- The backup file contains no plaintext passphrase.
+- Parser unit tests cover labels, `~` paths, XML entities, folder types and malformed input.
+- **Not tested:** a real Syncthing install syncing between two devices.

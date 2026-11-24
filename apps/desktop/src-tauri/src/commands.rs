@@ -728,6 +728,11 @@ pub async fn sync_backups_now(state: State<'_, Shared>) -> R<usize> {
 }
 
 #[tauri::command]
+pub fn syncthing_installed() -> bool {
+    crate::backup_sync::syncthing_installed()
+}
+
+#[tauri::command]
 pub fn suggest_cloud_folders() -> Vec<crate::backup_sync::CloudSuggestion> {
     crate::backup_sync::suggest_cloud_folders()
 }

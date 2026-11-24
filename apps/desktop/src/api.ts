@@ -59,7 +59,7 @@ export interface BackupTarget {
   state: "up_to_date" | "outdated" | "missing" | "newer_elsewhere" | "unavailable" | "excluded"; modified_at: number | null;
 }
 export interface BackupStatus { settings: Settings; targets: BackupTarget[] }
-export interface CloudSuggestion { name: string; path: string }
+export interface CloudSuggestion { name: string; path: string; kind: "cloud" | "p2p"; note: string | null }
 export interface EmailAddress { email: string; provider: string; accounts: [string, string][] }
 
 export const api = {
@@ -97,6 +97,7 @@ export const api = {
   backupStatus: () => invoke<BackupStatus>("backup_status"),
   syncBackups: () => invoke<number>("sync_backups_now"),
   cloudSuggestions: () => invoke<CloudSuggestion[]>("suggest_cloud_folders"),
+  syncthingInstalled: () => invoke<boolean>("syncthing_installed"),
   addBackupFolder: (path: string) => invoke<Settings>("add_backup_folder", { path }),
   removeBackupFolder: (path: string) => invoke<Settings>("remove_backup_folder", { path }),
   restoreFromFolder: (path: string) => invoke<void>("restore_from_folder", { path }),

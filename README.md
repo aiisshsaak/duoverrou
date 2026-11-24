@@ -69,10 +69,11 @@ Each sub-folder of `C:\temp\dv-usb` appears as a "SIMULATED" removable drive; de
 | [Recovery design](docs/RECOVERY_DESIGN.md) | Recovery code, scenarios R1–R7 |
 | [Browser extension security](docs/BROWSER_EXTENSION_SECURITY.md) | Phase 3 design |
 | [Email integration](docs/EMAIL_INTEGRATION.md) | Phase 4 design |
+| [Decentralized backup & sync](docs/DECENTRALIZED_SYNC.md) | Syncthing today, built-in P2P design |
 | [Roadmap & task list](docs/DEVELOPMENT_ROADMAP.md) | Milestones M1–M8 |
 | [Testing strategy & test plan](docs/TESTING_STRATEGY.md) | Automated coverage, manual hardware plan |
 | [Security audit checklist](docs/SECURITY_AUDIT_CHECKLIST.md) | Pre-release audit items |
 | [Known limitations](docs/KNOWN_LIMITATIONS.md) | What DuoVerrou does not protect |
-| [Security decision log](docs/SECURITY_DECISION_LOG.md) | D-001 … D-017 incl. Argon2id benchmark |
+| [Security decision log](docs/SECURITY_DECISION_LOG.md) | D-001 … D-018 incl. Argon2id benchmark |
 | [Dependency inventory](docs/DEPENDENCY_INVENTORY.md) | Pinned crates/packages |
 | [Release checklist](docs/RELEASE_CHECKLIST.md) | Release gate |

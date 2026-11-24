@@ -12,6 +12,7 @@ Stated plainly so that nobody relies on a protection DuoVerrou does not provide.
 
 6a. **Cloud folder backups keep history.** OneDrive/Drive/Dropbox retain old versions; an old version can be opened by any USB key that was valid when it was written (plus the passphrase). Revocation does not reach those copies.
 6b. **Backups are one-way from a single primary PC.** Using the same vault on two PCs is not supported; edits on a second PC are not merged.
+6d. **Syncthing defaults:** discovery/relay servers see device IDs, IP addresses and encrypted traffic (not contents). A folder left as Send & Receive everywhere propagates deletions; the app recommends Send Only on the PC and Receive Only + versioning elsewhere.
 6c. **Long-term "store now, decrypt later":** the recovery-code slot uses classical X25519 only. A future quantum computer could open long-retained cloud copies via that slot (USB slots additionally need the Argon2id passphrase). Upgrade to hybrid ML-KEM/X-Wing HPKE is planned before recommending cloud backups for decades-long retention.
 
 ## Endpoint

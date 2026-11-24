@@ -244,8 +244,8 @@ function Restore({ onBack, onRestored }: { onBack: () => void; onRestored: () =>
         </div>
         <button className="btn primary block" style={{ marginTop: 10 }} disabled={!root || busy} onClick={() => go(() => api.restoreBackup(root))}>{busy ? <><Spinner /> Restoring…</> : "Restore from this USB stick"}</button>
         <div className="divider" />
-        <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>From a cloud folder</h3>
-        <p className="small muted" style={{ marginTop: 0 }}>Sign in to OneDrive, Google Drive, Dropbox… on this PC first and let it finish downloading. Then pick the folder where DuoVerrou saved your backup.</p>
+        <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>From a Syncthing or cloud folder</h3>
+        <p className="small muted" style={{ marginTop: 0 }}>Set up Syncthing (connect this PC to one of your other devices) or sign in to OneDrive, Google Drive, Dropbox… and let it finish downloading. Then pick the folder where DuoVerrou saved your backup.</p>
         <button className="btn block" disabled={busy} onClick={fromFolder}><Icon name="backup" size={16} />Choose a folder…</button>
         {err && <p className="error">{err}</p>}
         <div className="modal-foot"><button className="btn ghost" onClick={onBack}>Back</button></div>
