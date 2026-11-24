@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errText, fmtDate, type Settings, type VaultInfo } from "../api";
-import { Field, Icon, MaturityTag, Modal, Spinner, StrengthMeter, Switch, useToast, type Maturity } from "../components/ui";
+import { Field, Icon, MaturityTag, Modal, Spinner, StrengthMeter, Switch, useToast, type Maturity, PasswordInput } from "../components/ui";
 
 const FEATURES: [string, Maturity | "planned", string][] = [
   ["Encrypted vault, USB keys, recovery", "live", "Phase 1"],
@@ -95,10 +95,10 @@ export function ChangePassphrase({ recovery, onClose, onDone }: { recovery: bool
       <button className="btn primary" disabled={!ok || busy} onClick={go}>{busy ? <><Spinner /> Re-encrypting…</> : "Change passphrase"}</button>
     </>}>
       <div className="col" style={{ gap: 12 }}>
-        {!recovery && <Field label="Current passphrase"><input className="input" type="password" value={cur} onChange={(e) => setCur(e.target.value)} autoFocus /></Field>}
-        <Field label="New passphrase" hint="4+ random words recommended."><input className="input" type="password" value={n1} onChange={(e) => setN1(e.target.value)} /></Field>
+        {!recovery && <Field label="Current passphrase"><PasswordInput value={cur} onChange={(e) => setCur(e.target.value)} autoFocus /></Field>}
+        <Field label="New passphrase" hint="4+ random words recommended."><PasswordInput value={n1} onChange={(e) => setN1(e.target.value)} /></Field>
         {n1 && <StrengthMeter bits={bits} />}
-        <Field label="Repeat new passphrase"><input className="input" type="password" value={n2} onChange={(e) => setN2(e.target.value)} /></Field>
+        <Field label="Repeat new passphrase"><PasswordInput value={n2} onChange={(e) => setN2(e.target.value)} /></Field>
         {n2 && n1 !== n2 && <div className="error">The passphrases don't match.</div>}
         {err && <div className="error">{err}</div>}
       </div>

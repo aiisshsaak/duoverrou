@@ -220,3 +220,10 @@ table.t { width: 100%; border-collapse: collapse; }
 table.t th { text-align: left; color: var(--muted); font-weight: 550; font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 table.t td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 table.t tr:last-child td { border-bottom: 0; }
+
+/* passphrase fields: own show/hide toggle (native Edge reveal disappears after blur) */
+input::-ms-reveal, input::-ms-clear { display: none; }
+.pw-wrap { position: relative; width: 100%; }
+.pw-wrap .input { padding-right: 42px; }
+.pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.pw-eye:hover { color: var(--text); background: var(--panel-2); }

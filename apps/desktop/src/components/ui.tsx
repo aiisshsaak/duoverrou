@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
 
 // ------------------------------------------------------------------ icons (inline, no external assets)
 const paths: Record<string, ReactNode> = {
@@ -92,6 +92,25 @@ export function Switch({ checked, onChange }: { checked: boolean; onChange: (v: 
   return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span /></label>;
 }
 
+/** Password field with a show/hide toggle. Re-hides when the window loses focus. */
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const hide = () => setShow(false);
+    window.addEventListener("blur", hide);
+    return () => window.removeEventListener("blur", hide);
+  }, []);
+  return (
+    <div className="pw-wrap">
+      <input {...props} className={`input ${props.className ?? ""}`} type={show ? "text" : "password"} autoComplete="off" spellCheck={false} />
+      <button type="button" className="pw-eye" tabIndex={-1} title={show ? "Hide" : "Show what I typed"} aria-label={show ? "Hide passphrase" : "Show passphrase"}
+        onMouseDown={(e) => e.preventDefault()} onClick={() => setShow((v) => !v)}>
+        <Icon name={show ? "eyeOff" : "eye"} size={17} />
+      </button>
+    </div>
+  );
+}
+
 export function Spinner() {
   return <span className="spinner" />;
 }
@@ -125,7 +144,7 @@ export function PassphraseDialog({ title, sub, confirmLabel = "Confirm", danger,
       <button className={`btn ${danger ? "danger" : "primary"}`} onClick={go} disabled={busy || !pw}>{busy ? <><Spinner /> Verifying…</> : confirmLabel}</button>
     </>}>
       <Field label="Master passphrase" hint="Required for security-sensitive actions. Verification takes about a second.">
-        <input className="input" type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === "Enter" && pw && !busy && go()} />
+        <PasswordInput autoFocus value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === "Enter" && pw && !busy && go()} />
       </Field>
       {err && <p className="error">{err}</p>}
     </Modal>

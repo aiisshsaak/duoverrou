@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errText, type AppStatus, type Drive } from "../api";
-import { Field, Icon, Logo, RecoveryCodeView, Spinner, StrengthMeter } from "../components/ui";
+import { Field, Icon, Logo, RecoveryCodeView, Spinner, StrengthMeter, PasswordInput } from "../components/ui";
 
 function useDrives(intervalMs = 1200) {
   const [drives, setDrives] = useState<Drive[]>([]);
@@ -100,7 +100,7 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
             )}
             {unusable.map((d) => <DriveOption key={d.root} d={d} selected={false} disabled onClick={() => {}} />)}
             <Field label="Master passphrase">
-              <input className="input" type="password" value={pw} autoFocus onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === "Enter" && selected && pw && !busy && unlock()} />
+              <PasswordInput value={pw} autoFocus onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === "Enter" && selected && pw && !busy && unlock()} />
             </Field>
             {err && <div className="error">{err}</div>}
             <button className="btn primary lg block" disabled={!selected || !pw || busy} onClick={unlock}>{busy ? <><Spinner /> Deriving key…</> : <><Icon name="lock" size={16} /> Unlock</>}</button>
@@ -174,9 +174,9 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
           <h1>Create your master passphrase</h1>
           <p className="lead">Use four or more random words, e.g. <i>"orbit candle maple fjord"</i>. Longer is stronger. You will type it every time you unlock.</p>
           <div className="col" style={{ gap: 14 }}>
-            <Field label="Master passphrase"><input className="input" type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+            <Field label="Master passphrase"><PasswordInput autoFocus value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
             {pw && <StrengthMeter bits={bits} />}
-            <Field label="Repeat passphrase"><input className="input" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
+            <Field label="Repeat passphrase"><PasswordInput value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
             {pw2 && pw !== pw2 && <div className="error">The passphrases don't match.</div>}
             {pw && [...pw].length < 12 && <div className="small muted">At least 12 characters.</div>}
             <label className="check"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>I understand that if I lose my passphrase <b>and</b> my recovery code, nobody — not even VAULTKEY's developers — can recover my data.</span></label>
