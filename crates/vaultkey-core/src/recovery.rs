@@ -1,0 +1,64 @@
+//! Paper recovery code (docs/RECOVERY_DESIGN.md §1).
+//! 32-byte X25519 private key + 2-byte checksum, Base32 without padding,
+//! displayed as `VKR1-XXXXX-XXXXX-...`.
+
+use data_encoding::BASE32_NOPAD;
+use zeroize::Zeroizing;
+
+use crate::crypto::{random_key, sha256, SecretKey};
+use crate::error::{Result, VaultError};
+
+const PREFIX: &str = "VKR1";
+const CHECK_LABEL: &[u8] = b"VAULTKEY/v1/recovery-code";
+
+fn checksum(key: &[u8]) -> [u8; 2] {
+    let mut input = Zeroizing::new(CHECK_LABEL.to_vec());
+    input.extend_from_slice(key);
+    let h = sha256(&input);
+    [h[0], h[1]]
+}
+
+pub struct RecoveryCode {
+    pub key: SecretKey,
+}
+
+impl RecoveryCode {
+    pub fn generate() -> Self {
+        RecoveryCode { key: random_key() }
+    }
+
+    /// Human-readable form. Show once; never log.
+    pub fn display(&self) -> Zeroizing<String> {
+        let mut raw = Zeroizing::new(Vec::with_capacity(34));
+        raw.extend_from_slice(self.key.as_ref());
+        raw.extend_from_slice(&checksum(self.key.as_ref()));
+        let b32 = Zeroizing::new(BASE32_NOPAD.encode(&raw));
+        let mut out = Zeroizing::new(String::from(PREFIX));
+        for chunk in b32.as_bytes().chunks(5) {
+            out.push('-');
+            out.push_str(std::str::from_utf8(chunk).unwrap());
+        }
+        out
+    }
+
+    /// Parse user input: case-insensitive, ignores spaces and dashes.
+    pub fn parse(input: &str) -> Result<Self> {
+        let mut cleaned = Zeroizing::new(String::new());
+        for c in input.chars() {
+            if c == '-' || c.is_whitespace() {
+                continue;
+            }
+            cleaned.push(c.to_ascii_uppercase());
+        }
+        let body = cleaned.strip_prefix(PREFIX).ok_or(VaultError::InvalidRecoveryCode)?;
+        let raw = Zeroizing::new(
+            BASE32_NOPAD.decode(body.as_bytes()).map_err(|_| VaultError::InvalidRecoveryCode)?,
+        );
+        if raw.len() != 34 || !crate::crypto::ct_eq(&checksum(&raw[..32]), &raw[32..]) {
+            return Err(VaultError::InvalidRecoveryCode);
+        }
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(&raw[..32]);
+        Ok(RecoveryCode { key })
+    }
+}

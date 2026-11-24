@@ -1,0 +1,172 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+
+// ------------------------------------------------------------------ icons (inline, no external assets)
+const paths: Record<string, ReactNode> = {
+  dashboard: <><rect x="3" y="3" width="7" height="9" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="16" width="7" height="5" rx="1.5" /></>,
+  vault: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="12" cy="12" r="3.2" /><path d="M12 8.8V7M12 17v-1.8M15.2 12H17M7 12h1.8" /></>,
+  mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3.5 7 8.5 6 8.5-6" /></>,
+  passkey: <><circle cx="9" cy="8" r="4" /><path d="M3 20c0-3.3 2.7-6 6-6 1.3 0 2.5.4 3.5 1.1" /><circle cx="17.5" cy="14.5" r="2.5" /><path d="M17.5 17v4M17.5 19.5h2" /></>,
+  usb: <><path d="M9 2h6v5H9z" /><rect x="7" y="7" width="10" height="15" rx="2" /><path d="M10.5 4.5h.01M13.5 4.5h.01" /></>,
+  shield: <><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.4 7.5 9.5 4.4-1.1 7.5-4.9 7.5-9.5V6z" /><path d="m9 12 2 2 4-4" /></>,
+  backup: <><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z" /><path d="M4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7" /><path d="M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5" /></>,
+  settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>,
+  lock: <><rect x="4.5" y="10.5" width="15" height="10" rx="2" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>,
+  eye: <><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></>,
+  eyeOff: <><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.3 4.2M6.3 6.3A17 17 0 0 0 2 12s3.6 7 10 7a10 10 0 0 0 4.2-.9" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>,
+  edit: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></>,
+  trash: <><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></>,
+  refresh: <><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" /></>,
+  key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9M17 6l3 3M15 8l2 2" /></>,
+  warn: <><path d="M12 3 2 20h20z" /><path d="M12 10v4M12 17h.01" /></>,
+  check: <path d="m5 12 5 5 9-10" />,
+  x: <path d="M6 6l12 12M18 6 6 18" />,
+  arrow: <path d="M9 6l6 6-6 6" />,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>,
+  globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z" /></>,
+  wand: <><path d="m4 20 11-11M14 4v3M18.5 5.5l-2 2M20 10h-3M12 6h3" /></>,
+  power: <><path d="M12 3v9" /><path d="M6.4 7a8 8 0 1 0 11.2 0" /></>,
+};
+
+export function Icon({ name, size = 18, className }: { name: keyof typeof paths | string; size?: number; className?: string }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {paths[name] ?? null}
+    </svg>
+  );
+}
+
+export function Logo({ size = 30 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden>
+      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#8b96ff" /><stop offset="1" stopColor="#3ddc97" /></linearGradient></defs>
+      <rect width="512" height="512" rx="112" fill="#131822" />
+      <path d="M256 84 L392 136 V252 C392 340 334 406 256 432 C178 406 120 340 120 252 V136 Z" fill="none" stroke="url(#lg)" strokeWidth="30" strokeLinejoin="round" />
+      <circle cx="256" cy="232" r="42" fill="url(#lg)" />
+      <rect x="241" y="258" width="30" height="88" rx="10" fill="url(#lg)" />
+    </svg>
+  );
+}
+
+// ------------------------------------------------------------------ status tags
+export type Maturity = "live" | "partial" | "proto";
+export function MaturityTag({ m }: { m: Maturity }) {
+  const t = { live: "Live", partial: "Partial", proto: "Prototype" }[m];
+  return <span className={`tag ${m}`} title={m === "live" ? "Connected to the real encrypted backend" : m === "partial" ? "Partly connected; some sections are prototypes" : "Prototype with synthetic data — not connected"}>{t}</span>;
+}
+
+export function ProtoBanner({ children }: { children: ReactNode }) {
+  return (
+    <div className="banner proto" style={{ marginBottom: 16 }}>
+      <Icon name="info" />
+      <div><div className="b-title">Prototype — synthetic data</div><div className="b-text">{children}</div></div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ modal
+export function Modal({ title, sub, children, onClose, wide, foot }: { title: string; sub?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; foot?: ReactNode }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal>
+        <h2>{title}</h2>
+        {sub && <p className="sub">{sub}</p>}
+        {children}
+        {foot && <div className="modal-foot">{foot}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return <div className="field"><label>{label}</label>{children}{hint && <div className="hint">{hint}</div>}</div>;
+}
+
+export function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span /></label>;
+}
+
+export function Spinner() {
+  return <span className="spinner" />;
+}
+
+export function StrengthMeter({ bits }: { bits: number }) {
+  const pct = Math.min(100, (bits / 128) * 100);
+  const [color, label] = bits < 40 ? ["var(--bad)", "Very weak"] : bits < 60 ? ["var(--warn)", "Weak"] : bits < 90 ? ["var(--accent)", "Good"] : ["var(--ok)", "Strong"];
+  return (
+    <div className="col" style={{ gap: 4 }}>
+      <div className="meter"><div style={{ width: `${pct}%`, background: color }} /></div>
+      <div className="small muted">{label} · ~{bits} bits (estimate)</div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ passphrase prompt
+export function PassphraseDialog({ title, sub, confirmLabel = "Confirm", danger, onSubmit, onClose }: {
+  title: string; sub?: ReactNode; confirmLabel?: string; danger?: boolean;
+  onSubmit: (passphrase: string) => Promise<void>; onClose: () => void;
+}) {
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const go = async () => {
+    setBusy(true); setErr("");
+    try { await onSubmit(pw); setPw(""); } catch (e) { setErr(String(e)); setBusy(false); }
+  };
+  return (
+    <Modal title={title} sub={sub} onClose={() => !busy && onClose()} foot={<>
+      <button className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+      <button className={`btn ${danger ? "danger" : "primary"}`} onClick={go} disabled={busy || !pw}>{busy ? <><Spinner /> Verifying…</> : confirmLabel}</button>
+    </>}>
+      <Field label="Master passphrase" hint="Required for security-sensitive actions. Verification takes about a second.">
+        <input className="input" type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === "Enter" && pw && !busy && go()} />
+      </Field>
+      {err && <p className="error">{err}</p>}
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ recovery code display
+export function RecoveryCodeView({ code }: { code: string }) {
+  return (
+    <div className="col">
+      <div className="code-box">{code}</div>
+      <div className="banner bad">
+        <Icon name="warn" />
+        <div className="b-text">Write this code on paper and keep it somewhere safe, <b>away from your USB keys</b>. It is shown only once. Anyone holding it can open your vault. Do not photograph it, store it in the cloud or save it on this computer.</div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ toasts
+type Toast = { id: number; text: string; kind: "ok" | "bad" | "info" };
+const ToastCtx = createContext<(text: string, kind?: Toast["kind"]) => void>(() => {});
+export const useToast = () => useContext(ToastCtx);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<Toast[]>([]);
+  const push = (text: string, kind: Toast["kind"] = "info") => {
+    const id = Date.now() + Math.random();
+    setItems((x) => [...x, { id, text, kind }]);
+    setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), 4500);
+  };
+  return (
+    <ToastCtx.Provider value={push}>
+      {children}
+      <div className="toast-wrap">{items.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
+    </ToastCtx.Provider>
+  );
+}
+
+export function avatarColor(s: string): string {
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 55% 62%)`;
+}

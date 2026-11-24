@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/vaultkey-core", "crates/vaultkey-cli", "apps/desktop/src-tauri"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+
+# Crypto (Argon2id 512 MiB) is far too slow unoptimised; optimise deps in dev.
+[profile.dev.package."*"]
+opt-level = 3

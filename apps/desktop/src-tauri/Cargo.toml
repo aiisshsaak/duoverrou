@@ -1,0 +1,18 @@
+[package]
+name = "vaultkey-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "VAULTKEY desktop application"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tauri = { version = "2", features = [] }
+vaultkey-core = { version = "0.1.0", path = "../../../crates/vaultkey-core" }
+zeroize = "1.9.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_StationsAndDesktops", "Win32_Foundation"] }

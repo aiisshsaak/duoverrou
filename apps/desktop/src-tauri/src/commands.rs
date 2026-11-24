@@ -1,0 +1,694 @@
+//! Tauri commands. Every command validates its inputs independently of the
+//! UI; drive roots must be among the drives the backend itself discovered.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+use vaultkey_core::entry::{Classification, EntryInput, EntrySummary};
+use vaultkey_core::generator::{self, GeneratorOptions};
+use vaultkey_core::keyfile::KeyFile;
+use vaultkey_core::usb::{self, KeyPresence, RemovableDrive};
+use vaultkey_core::vault::{AuthMethod, DeviceView, SecurityReport, VaultInfo};
+use vaultkey_core::{KdfPolicy, LockedVault, Role, Session, SlotStatus, VaultError};
+use zeroize::Zeroizing;
+
+use crate::state::{Settings, Shared};
+
+type R<T> = Result<T, String>;
+
+fn msg(e: VaultError) -> String {
+    e.to_string()
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+fn with_session<T>(sh: &Shared, f: impl FnOnce(&mut Session) -> Result<T, VaultError>) -> R<T> {
+    let mut g = sh.lock_inner();
+    g.last_activity = Instant::now();
+    let s = g.session.as_mut().ok_or_else(|| "LOCKED".to_string())?;
+    f(s).map_err(msg)
+}
+
+fn current_vault_id(sh: &Shared) -> Option<String> {
+    LockedVault::open(&sh.vault_path()).ok().map(|v| hex_id(&v.vault_id()))
+}
+
+fn hex_id(id: &[u8]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ------------------------------------------------------------------ drives
+
+#[derive(Serialize)]
+pub struct DriveView {
+    root: String,
+    label: String,
+    simulated: bool,
+    has_key: bool,
+    has_backup: bool,
+    backup_generation: Option<u64>,
+    backup_modified_at: Option<u64>,
+    other_vault_keys: usize,
+    any_backup: bool,
+    /// "active" | "revoked" | "invalid" | "none" — from the public header only.
+    key_status: &'static str,
+}
+
+fn discovered_drives() -> Vec<(RemovableDrive, bool)> {
+    let mut out: Vec<(RemovableDrive, bool)> = usb::list_removable_drives().into_iter().map(|d| (d, false)).collect();
+    // Development builds only: treat sub-folders of VAULTKEY_DEV_SIMULATED_USB
+    // as removable drives so the GUI can be exercised without hardware.
+    // This code is compiled out of release builds.
+    #[cfg(debug_assertions)]
+    if let Ok(dir) = std::env::var("VAULTKEY_DEV_SIMULATED_USB") {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten().filter(|e| e.path().is_dir()) {
+                let name = e.file_name().to_string_lossy().to_string();
+                out.push((usb::describe_drive(e.path(), format!("SIMULATED {name}")), true));
+            }
+        }
+    }
+    out
+}
+
+fn resolve_drive(root: &str) -> R<PathBuf> {
+    discovered_drives()
+        .into_iter()
+        .find(|(d, _)| d.root.to_string_lossy() == root)
+        .map(|(d, _)| d.root)
+        .ok_or_else(|| "That drive is no longer connected.".to_string())
+}
+
+#[tauri::command]
+pub async fn list_drives(state: State<'_, Shared>) -> R<Vec<DriveView>> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let locked = LockedVault::open(&sh.vault_path()).ok();
+        let vid = locked.as_ref().map(|v| hex_id(&v.vault_id()));
+        let key_status = |root: &std::path::Path| -> &'static str {
+            let Some(lv) = locked.as_ref() else { return "none" };
+            let path = KeyFile::path_for(root, &lv.vault_id());
+            if !path.exists() {
+                return "none";
+            }
+            match KeyFile::read(&path) {
+                Ok(kf) => match lv.header().slot(&kf.slot_id) {
+                    Some(s) if s.status == SlotStatus::Active => "active",
+                    Some(_) => "revoked",
+                    None => "invalid",
+                },
+                Err(_) => "invalid",
+            }
+        };
+        Ok(discovered_drives()
+            .into_iter()
+            .map(|(d, simulated)| {
+                let has_key = vid.as_ref().is_some_and(|v| d.key_files.contains(v));
+                let has_backup = vid.as_ref().is_some_and(|v| d.has_backup.contains(v));
+                let backup = vid.as_ref().filter(|_| has_backup).and_then(|v| {
+                    vaultkey_core::inspect_backup(&d.root.join("VAULTKEY").join(format!("{v}.vkbackup"))).ok()
+                });
+                DriveView {
+                    root: d.root.to_string_lossy().to_string(),
+                    label: if d.label.is_empty() { "USB drive".into() } else { d.label.clone() },
+                    simulated,
+                    has_key,
+                    has_backup,
+                    backup_generation: backup.as_ref().map(|b| b.generation),
+                    backup_modified_at: backup.as_ref().map(|b| b.modified_at),
+                    any_backup: !d.has_backup.is_empty(),
+                    key_status: key_status(&d.root),
+                    other_vault_keys: d.key_files.iter().filter(|k| Some(*k) != vid.as_ref()).count(),
+                }
+            })
+            .collect())
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ status / lock
+
+#[derive(Serialize)]
+pub struct AppStatus {
+    vault_exists: bool,
+    unlocked: bool,
+    vault_id: Option<String>,
+    dev_simulated_usb: bool,
+}
+
+#[tauri::command]
+pub fn app_status(state: State<'_, Shared>) -> AppStatus {
+    let sh = state.inner();
+    AppStatus {
+        vault_exists: sh.vault_path().exists(),
+        unlocked: sh.lock_inner().session.is_some(),
+        vault_id: current_vault_id(sh),
+        dev_simulated_usb: cfg!(debug_assertions) && std::env::var("VAULTKEY_DEV_SIMULATED_USB").is_ok(),
+    }
+}
+
+fn install_session(sh: &Shared, app: &AppHandle, session: Session) -> R<()> {
+    let stop = Arc::new(AtomicBool::new(false));
+    if let AuthMethod::Usb { key_path, .. } = session.auth() {
+        let presence = KeyPresence::capture(key_path).map_err(msg)?;
+        let (sh2, app2) = (sh.clone(), app.clone());
+        usb::spawn_removal_watcher(presence, usb::DEFAULT_POLL, stop.clone(), move || {
+            sh2.lock_now(Some(&app2), "usb_removed");
+        });
+    }
+    let mut g = sh.lock_inner();
+    if let Some(old) = g.watcher_stop.replace(stop) {
+        old.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    g.session = Some(session);
+    g.last_activity = Instant::now();
+    g.last_reauth = Some(Instant::now());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn lock(app: AppHandle, state: State<'_, Shared>) {
+    state.lock_now(Some(&app), "manual");
+}
+
+#[tauri::command]
+pub fn touch(state: State<'_, Shared>) {
+    state.lock_inner().last_activity = Instant::now();
+}
+
+// ------------------------------------------------------------------ create / unlock
+
+#[derive(Serialize)]
+pub struct Created {
+    recovery_code: String,
+}
+
+#[tauri::command]
+pub async fn create_vault(app: AppHandle, state: State<'_, Shared>, passphrase: String, drive_root: String, label: String) -> R<Created> {
+    let sh = state.inner().clone();
+    let passphrase = Zeroizing::new(passphrase);
+    blocking(move || {
+        let root = resolve_drive(&drive_root)?;
+        let path = sh.vault_path();
+        let (session, code) = vaultkey_core::create_vault(vaultkey_core::CreateOptions {
+            path: &path,
+            passphrase: &passphrase,
+            master_usb_root: &root,
+            master_label: if label.trim().is_empty() { "USB 01 — Master" } else { label.trim() },
+            kdf: KdfPolicy::production(),
+        })
+        .map_err(msg)?;
+        install_session(&sh, &app, session)?;
+        Ok(Created { recovery_code: code.display().to_string() })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn unlock_usb(app: AppHandle, state: State<'_, Shared>, drive_root: String, passphrase: String) -> R<()> {
+    let sh = state.inner().clone();
+    let passphrase = Zeroizing::new(passphrase);
+    blocking(move || {
+        let root = resolve_drive(&drive_root)?;
+        let lv = LockedVault::open(&sh.vault_path()).map_err(msg)?;
+        let key = KeyFile::path_for(&root, &lv.vault_id());
+        let session = lv.unlock_with_usb(&key, &passphrase).map_err(msg)?;
+        install_session(&sh, &app, session)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn unlock_recovery(app: AppHandle, state: State<'_, Shared>, code: String) -> R<()> {
+    let sh = state.inner().clone();
+    let code = Zeroizing::new(code);
+    blocking(move || {
+        let lv = LockedVault::open(&sh.vault_path()).map_err(msg)?;
+        let session = lv.unlock_with_recovery_code(&code).map_err(msg)?;
+        install_session(&sh, &app, session)
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ vault & devices
+
+#[tauri::command]
+pub fn vault_info(state: State<'_, Shared>) -> R<VaultInfo> {
+    with_session(&state, |s| s.info())
+}
+
+#[tauri::command]
+pub fn devices(state: State<'_, Shared>) -> R<Vec<DeviceView>> {
+    with_session(&state, |s| Ok(s.devices()))
+}
+
+fn parse_role(r: &str) -> R<Role> {
+    match r {
+        "master" => Ok(Role::Master),
+        "backup" => Ok(Role::Backup),
+        "recovery_usb" => Ok(Role::RecoveryUsb),
+        _ => Err("Unknown device role.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn enroll_usb(state: State<'_, Shared>, passphrase: String, drive_root: String, role: String, label: String) -> R<DeviceView> {
+    let sh = state.inner().clone();
+    let passphrase = Zeroizing::new(passphrase);
+    blocking(move || {
+        let root = resolve_drive(&drive_root)?;
+        let role = parse_role(&role)?;
+        let label = if label.trim().is_empty() { "USB key".to_string() } else { label.trim().to_string() };
+        with_session(&sh, |s| s.enroll_usb(&passphrase, &root, role, &label))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn revoke_device(state: State<'_, Shared>, passphrase: String, slot_id: String) -> R<()> {
+    let sh = state.inner().clone();
+    let passphrase = Zeroizing::new(passphrase);
+    blocking(move || with_session(&sh, |s| s.revoke(&passphrase, &slot_id))).await
+}
+
+// ------------------------------------------------------------------ entries
+
+#[derive(Deserialize)]
+pub struct EntryForm {
+    title: String,
+    domain: String,
+    username: String,
+    /// `None` on update = keep existing value.
+    password: Option<String>,
+    email: String,
+    notes: String,
+    recovery_codes: Option<Vec<String>>,
+    totp_info: Option<String>,
+    category: String,
+    classification: Classification,
+    expires_after_days: Option<u32>,
+}
+
+impl Drop for EntryForm {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.password.zeroize();
+        self.recovery_codes.zeroize();
+        self.totp_info.zeroize();
+    }
+}
+
+/// Reduce user input to an exact host name: strips scheme, credentials,
+/// port, path and a trailing dot. No fuzzy matching.
+pub fn normalize_domain(input: &str) -> String {
+    let s = input.trim().to_lowercase();
+    let s = s.split("://").last().unwrap_or("");
+    let s = s.split(['/', '?', '#']).next().unwrap_or("");
+    let s = s.rsplit('@').next().unwrap_or("");
+    let s = s.split(':').next().unwrap_or("");
+    s.trim_end_matches('.').to_string()
+}
+
+fn apply_form(form: &EntryForm, base: Option<&EntryInput>) -> R<EntryInput> {
+    if form.title.trim().is_empty() {
+        return Err("A name is required.".into());
+    }
+    let mut e = EntryInput::default();
+    e.title = form.title.trim().to_string();
+    e.domain = normalize_domain(&form.domain);
+    e.username = form.username.trim().to_string();
+    e.email = form.email.trim().to_string();
+    e.notes = form.notes.clone();
+    e.category = form.category.trim().to_string();
+    e.classification = form.classification;
+    e.expires_after_days = form.expires_after_days.filter(|d| *d > 0);
+    e.password = match (&form.password, base) {
+        (Some(p), _) => p.clone(),
+        (None, Some(b)) => b.password.clone(),
+        (None, None) => String::new(),
+    };
+    e.recovery_codes = match (&form.recovery_codes, base) {
+        (Some(c), _) => c.iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+        (None, Some(b)) => b.recovery_codes.clone(),
+        (None, None) => Vec::new(),
+    };
+    e.totp_info = match (&form.totp_info, base) {
+        (Some(t), _) => t.clone(),
+        (None, Some(b)) => b.totp_info.clone(),
+        (None, None) => String::new(),
+    };
+    Ok(e)
+}
+
+#[tauri::command]
+pub fn list_entries(state: State<'_, Shared>) -> R<Vec<EntrySummary>> {
+    with_session(&state, |s| s.list_entries())
+}
+
+#[derive(Serialize)]
+pub struct EntryDetail {
+    id: String,
+    title: String,
+    domain: String,
+    username: String,
+    email: String,
+    notes: String,
+    category: String,
+    classification: Classification,
+    expires_after_days: Option<u32>,
+    created_at: u64,
+    modified_at: u64,
+    password_changed_at: u64,
+    has_password: bool,
+    strength_bits: u32,
+    recovery_codes_count: usize,
+    has_totp: bool,
+    history: Vec<u64>,
+}
+
+#[tauri::command]
+pub fn entry_detail(state: State<'_, Shared>, id: String) -> R<EntryDetail> {
+    with_session(&state, |s| {
+        let e = s.get_entry(&id)?;
+        Ok(EntryDetail {
+            id: e.id.clone(),
+            title: e.data.title.clone(),
+            domain: e.data.domain.clone(),
+            username: e.data.username.clone(),
+            email: e.data.email.clone(),
+            notes: e.data.notes.clone(),
+            category: e.data.category.clone(),
+            classification: e.data.classification,
+            expires_after_days: e.data.expires_after_days,
+            created_at: e.created_at,
+            modified_at: e.modified_at,
+            password_changed_at: e.password_changed_at,
+            has_password: !e.data.password.is_empty(),
+            strength_bits: generator::estimate_bits(&e.data.password),
+            recovery_codes_count: e.data.recovery_codes.len(),
+            has_totp: !e.data.totp_info.is_empty(),
+            history: e.password_history.iter().map(|h| h.replaced_at).collect(),
+        })
+    })
+}
+
+/// Reveal a secret field. Requires a recent re-authentication (passphrase)
+/// within `reauth_minutes`; unlocking counts as authentication.
+#[tauri::command]
+pub async fn reveal_secret(state: State<'_, Shared>, id: String, field: String, passphrase: Option<String>) -> R<Vec<String>> {
+    let sh = state.inner().clone();
+    let passphrase = passphrase.map(Zeroizing::new);
+    blocking(move || {
+        let mut g = sh.lock_inner();
+        g.last_activity = Instant::now();
+        let window = Duration::from_secs(u64::from(g.settings.reauth_minutes) * 60);
+        let fresh = g.last_reauth.is_some_and(|t| t.elapsed() < window);
+        let s = g.session.as_ref().ok_or("LOCKED")?;
+        if !fresh {
+            let p = passphrase.as_ref().ok_or("REAUTH_REQUIRED")?;
+            s.verify_passphrase(p).map_err(msg)?;
+        }
+        let e = s.get_entry(&id).map_err(msg)?;
+        let out = match field.as_str() {
+            "password" => vec![e.data.password.clone()],
+            "recovery_codes" => e.data.recovery_codes.clone(),
+            "totp" => vec![e.data.totp_info.clone()],
+            "history" => e.password_history.iter().map(|h| h.password.clone()).collect(),
+            _ => return Err("Unknown field.".into()),
+        };
+        if !fresh {
+            g.last_reauth = Some(Instant::now());
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn add_entry(state: State<'_, Shared>, form: EntryForm) -> R<String> {
+    let input = apply_form(&form, None)?;
+    with_session(&state, |s| s.add_entry(input))
+}
+
+#[tauri::command]
+pub fn update_entry(state: State<'_, Shared>, id: String, form: EntryForm) -> R<()> {
+    with_session(&state, |s| {
+        let base = s.get_entry(&id)?;
+        let input = apply_form(&form, Some(&base.data)).map_err(|_| VaultError::PolicyViolation("A name is required."))?;
+        s.update_entry(&id, input)
+    })
+}
+
+#[tauri::command]
+pub fn delete_entry(state: State<'_, Shared>, id: String) -> R<()> {
+    with_session(&state, |s| s.delete_entry(&id))
+}
+
+#[tauri::command]
+pub fn generate_password(options: GeneratorOptions) -> String {
+    generator::generate_password(&options).to_string()
+}
+
+#[tauri::command]
+pub fn password_strength(password: String) -> u32 {
+    let p = Zeroizing::new(password);
+    generator::estimate_bits(&p)
+}
+
+// ------------------------------------------------------------------ security
+
+#[derive(Serialize)]
+pub struct Warning {
+    level: &'static str,
+    title: String,
+    detail: String,
+    page: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct SecurityOverview {
+    report: SecurityReport,
+    score: u32,
+    active_usb: usize,
+    has_backup_usb: bool,
+    has_recovery_usb: bool,
+    has_recovery_code: bool,
+    recovery_code_age_days: u64,
+    unlocked_with_recovery: bool,
+    warnings: Vec<Warning>,
+}
+
+#[tauri::command]
+pub fn security_report(state: State<'_, Shared>) -> R<SecurityOverview> {
+    with_session(&state, |s| {
+        let report = s.security_report()?;
+        let info = s.info()?;
+        let devs = s.devices();
+        let active = |r: Role| devs.iter().any(|d| d.role == r && d.status == SlotStatus::Active);
+        let active_usb = devs.iter().filter(|d| d.status == SlotStatus::Active && d.role.is_usb()).count();
+        let now = vaultkey_core::vault::now();
+        let rec_age = now.saturating_sub(info.recovery_code_created_at) / 86_400;
+        let mut w = Vec::new();
+        if info.unlocked_with == "recovery_code" {
+            w.push(Warning { level: "critical", title: "Unlocked with the recovery code".into(), detail: "Set a new master passphrase, then replace your recovery code.".into(), page: "backups" });
+        }
+        if !active(Role::Backup) {
+            w.push(Warning { level: "high", title: "No backup USB key".into(), detail: "If you lose your master USB you will need the recovery code. Enrol a second USB key.".into(), page: "usb" });
+        }
+        if !active(Role::RecoveryUsb) {
+            w.push(Warning { level: "medium", title: "No recovery USB with encrypted backup".into(), detail: "A recovery USB lets you restore everything on a new computer.".into(), page: "usb" });
+        }
+        if !active(Role::RecoveryCode) {
+            w.push(Warning { level: "high", title: "No recovery code".into(), detail: "Generate a new paper recovery code.".into(), page: "backups" });
+        }
+        if report.weak > 0 {
+            w.push(Warning { level: "high", title: format!("{} weak password(s)", report.weak), detail: "Replace them with generated passwords.".into(), page: "vault" });
+        }
+        if report.reused > 0 {
+            w.push(Warning { level: "high", title: format!("{} account(s) share a password", report.reused), detail: "One breach would expose all of them.".into(), page: "vault" });
+        }
+        if report.expired > 0 {
+            w.push(Warning { level: "medium", title: format!("{} password(s) past their renewal date", report.expired), detail: "Rotate them.".into(), page: "vault" });
+        }
+        if report.without_totp_critical > 0 {
+            w.push(Warning { level: "medium", title: format!("{} critical account(s) without 2FA info", report.without_totp_critical), detail: "Enable two-factor authentication on these sites.".into(), page: "vault" });
+        }
+        let penalty: u32 = w.iter().map(|x| match x.level { "critical" => 30, "high" => 15, _ => 7 }).sum();
+        Ok(SecurityOverview {
+            score: 100u32.saturating_sub(penalty),
+            active_usb,
+            has_backup_usb: active(Role::Backup),
+            has_recovery_usb: active(Role::RecoveryUsb),
+            has_recovery_code: active(Role::RecoveryCode),
+            recovery_code_age_days: rec_age,
+            unlocked_with_recovery: info.unlocked_with == "recovery_code",
+            report,
+            warnings: w,
+        })
+    })
+}
+
+#[tauri::command]
+pub async fn change_passphrase(state: State<'_, Shared>, current: Option<String>, new: String) -> R<()> {
+    let sh = state.inner().clone();
+    let current = current.map(Zeroizing::new);
+    let new = Zeroizing::new(new);
+    blocking(move || with_session(&sh, |s| s.change_passphrase(current.as_ref().map(|c| c.as_str()), &new, &KdfPolicy::production()))).await
+}
+
+#[tauri::command]
+pub async fn rotate_recovery_code(state: State<'_, Shared>, passphrase: String) -> R<String> {
+    let sh = state.inner().clone();
+    let passphrase = Zeroizing::new(passphrase);
+    blocking(move || with_session(&sh, |s| s.rotate_recovery_code(&passphrase).map(|c| c.display().to_string()))).await
+}
+
+#[tauri::command]
+pub async fn write_backup(state: State<'_, Shared>, drive_root: String) -> R<String> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let root = resolve_drive(&drive_root)?;
+        with_session(&sh, |s| s.write_backup(&root).map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+}
+
+/// Restore the encrypted backup from a recovery USB onto this computer
+/// (only when no vault exists yet).
+#[tauri::command]
+pub async fn restore_backup(state: State<'_, Shared>, drive_root: String) -> R<()> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let root = resolve_drive(&drive_root)?;
+        let dir = root.join("VAULTKEY");
+        let backup = std::fs::read_dir(&dir)
+            .map_err(|_| "No VAULTKEY backup on this drive.".to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "vkbackup"))
+            .ok_or("No VAULTKEY backup on this drive.")?;
+        vaultkey_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
+        Ok(())
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ settings
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, Shared>) -> Settings {
+    state.lock_inner().settings.clone()
+}
+
+#[tauri::command]
+pub fn set_settings(state: State<'_, Shared>, settings: Settings) -> R<Settings> {
+    let mut s = settings;
+    s.inactivity_minutes = s.inactivity_minutes.min(240);
+    s.reveal_seconds = s.reveal_seconds.clamp(5, 60);
+    s.reauth_minutes = s.reauth_minutes.clamp(1, 60);
+    state.save_settings(&s).map_err(|e| e.to_string())?;
+    state.lock_inner().settings = s.clone();
+    Ok(s)
+}
+
+// ------------------------------------------------------------------ synthetic data & email
+
+/// Adds clearly synthetic demo entries (fake credentials, example addresses).
+#[tauri::command]
+pub fn load_sample_entries(state: State<'_, Shared>) -> R<usize> {
+    let gen = |n: usize| generator::generate_password(&GeneratorOptions { length: n, ..Default::default() }).to_string();
+    let shared = "Synthetic-Reused-42!".to_string();
+    let rows: Vec<(&str, &str, &str, &str, String, &str, Classification, bool)> = vec![
+        ("GitHub", "github.com", "alex-martin-demo", "alex.martin@example.com", gen(24), "Development", Classification::High, true),
+        ("Proton Mail", "account.proton.me", "alex.martin", "alex.martin@example.com", gen(28), "Email", Classification::Critical, true),
+        ("Outlook (work)", "login.live.com", "a.martin@contoso.example", "a.martin@contoso.example", gen(24), "Email", Classification::Critical, false),
+        ("Banque Exemple", "secure.banque-exemple.fr", "12345678", "alex.martin@example.com", gen(20), "Finance", Classification::Critical, true),
+        ("Amazon", "www.amazon.fr", "alex.martin@example.com", "alex.martin@example.com", shared.clone(), "Shopping", Classification::Normal, false),
+        ("eBay", "signin.ebay.fr", "alexm_demo", "shopping.alias@example.net", shared.clone(), "Shopping", Classification::Normal, false),
+        ("Netflix", "www.netflix.com", "alex.martin@example.com", "alex.martin@example.com", "Summer2024".into(), "Entertainment", Classification::Low, false),
+        ("Spotify", "accounts.spotify.com", "alexmartin.music", "shopping.alias@example.net", gen(20), "Entertainment", Classification::Low, false),
+        ("LinkedIn", "www.linkedin.com", "alex.martin@example.com", "alex.martin@example.com", gen(22), "Social", Classification::Normal, false),
+        ("Impots.gouv (demo)", "cfspart.impots.gouv.fr", "0000000000000", "old.address@example.org", gen(20), "Administration", Classification::Critical, false),
+        ("Notion", "www.notion.so", "alex.martin@example.com", "alex.martin@example.com", gen(24), "Productivity", Classification::Normal, true),
+        ("Old forum", "forum.example.org", "alex1999", "old.address@example.org", "password123".into(), "Other", Classification::Low, false),
+    ];
+    with_session(&state, |s| {
+        if !s.list_entries()?.is_empty() {
+            return Err(VaultError::PolicyViolation("sample data can only be loaded into an empty vault"));
+        }
+        for (title, domain, user, email, pw, cat, class, totp) in &rows {
+            let mut e = EntryInput::default();
+            e.title = (*title).into();
+            e.domain = (*domain).into();
+            e.username = (*user).into();
+            e.email = (*email).into();
+            e.password = pw.clone();
+            e.category = (*cat).into();
+            e.classification = *class;
+            e.notes = "Synthetic demo entry — not a real account.".into();
+            if *totp {
+                e.totp_info = "Authenticator app (demo)".into();
+            }
+            if *class == Classification::Critical {
+                e.recovery_codes = vec!["DEMO-1111-2222".into(), "DEMO-3333-4444".into()];
+                e.expires_after_days = Some(365);
+            }
+            s.add_entry(e)?;
+        }
+        Ok(rows.len())
+    })
+}
+
+#[derive(Serialize)]
+pub struct EmailAddressView {
+    email: String,
+    provider: String,
+    accounts: Vec<(String, String)>,
+}
+
+/// Live aggregation of the registration e-mail addresses stored in the vault.
+#[tauri::command]
+pub fn email_overview(state: State<'_, Shared>) -> R<Vec<EmailAddressView>> {
+    with_session(&state, |s| {
+        let mut map: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for e in s.list_entries()? {
+            if !e.email.is_empty() {
+                map.entry(e.email.to_lowercase()).or_default().push((e.title.clone(), e.domain.clone()));
+            }
+        }
+        Ok(map
+            .into_iter()
+            .map(|(email, accounts)| {
+                let domain = email.split('@').nth(1).unwrap_or("").to_string();
+                let provider = match domain.as_str() {
+                    "gmail.com" | "googlemail.com" => "Gmail",
+                    "outlook.com" | "hotmail.com" | "live.com" => "Outlook",
+                    "proton.me" | "protonmail.com" => "Proton",
+                    _ => "Other / custom domain",
+                }
+                .to_string();
+                EmailAddressView { email, provider, accounts }
+            })
+            .collect())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_domain;
+
+    #[test]
+    fn domain_normalisation_is_exact() {
+        assert_eq!(normalize_domain("https://User@Accounts.Example.com:443/login?x=1"), "accounts.example.com");
+        assert_eq!(normalize_domain("example.com."), "example.com");
+        assert_eq!(normalize_domain("  EXAMPLE.org/path "), "example.org");
+        assert_eq!(normalize_domain(""), "");
+    }
+}

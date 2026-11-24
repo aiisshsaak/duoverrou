@@ -1,0 +1,18 @@
+# VAULTKEY — Security Decision Log
+
+| ID | Date | Decision | Alternatives | Rationale |
+|---|---|---|---|---|
+| D-001 | 2026-11-24 | Rust core (`vaultkey-core`) owns all crypto and storage; UI never sees keys. | Crypto in TS/WebCrypto | Memory safety, `zeroize`, smaller trusted base. |
+| D-002 | 2026-11-24 | **HPKE (RFC 9180) PSK mode** for USB slots: `sk` on USB, `psk = Argon2id(passphrase)`. Base mode for recovery code. | `KEK = HKDF(K_pw ‖ usb_secret)` + AEAD wrap | Rotation and passphrase change need only slot *public* keys; no escrow of USB secrets (escrow would defeat revocation). Standard construction, KAT-tested crate. |
+| D-003 | 2026-11-24 | XChaCha20-Poly1305 per record with AAD = vault id ‖ record id. | AES-256-GCM, SQLCipher | 192-bit random nonces remove nonce-management risk; record binding prevents swaps; constant-time in software on all CPUs. |
+| D-004 | 2026-11-24 | Argon2id **512 MiB, p = 4, t calibrated ≥ 1 s (3 ≤ t ≤ 32)**; low-memory fallback 256 MiB; floor 64 MiB (RFC 9106 option 2). | Fixed 64 MiB / t = 3 | Benchmarks on reference machine (AMD Ryzen 7 9700X, 31 GB, release build): 64 MiB t3 = 25 ms; 128 MiB t3 = 54 ms; 256 MiB t3 = 103 ms; 256 MiB t4 = 139 ms; 512 MiB t3 = 233 ms; calibration selects 512 MiB t = 14 (≈ 1.0 s). Fixed small parameters would cost an attacker ~40× less per guess. Unlock on a 4× slower laptop ≈ 4 s — acceptable. Params stored per vault and re-calibrated on each passphrase change. |
+| D-005 | 2026-11-24 | Header + records in **one SQLite file**, header written in the same transaction as record re-encryption. | Separate header file; SQLCipher | Atomic rotation: a crash cannot leave a half-rotated vault. |
+| D-006 | 2026-11-24 | **Revocation always rotates the VEK** and re-encrypts all records. | Slot removal only | Without rotation, a revoked holder with an old header copy keeps the current VEK. |
+| D-007 | 2026-11-24 | No DPAPI / machine binding in the key path (v1). | DPAPI as third factor | Would break "restore on a clean computer with USB + passphrase". Candidate later as optional wrapping of the *local* file only. |
+| D-008 | 2026-11-24 | Key file unencrypted, SHA-256 checksum for corruption only. | Encrypt with passphrase | Passphrase already bound via HPKE PSK; encrypting adds no security and prevents health checks. |
+| D-009 | 2026-11-24 | Encrypted passphrase-check value (HKDF of K_pw) inside the VEK-encrypted system record. | No verifier | Prevents a mistyped passphrase during rotation from re-sealing all slots with a wrong key (self-lockout). Exposed only to someone who already has the VEK. |
+| D-010 | 2026-11-24 | USB presence watcher: poll every 250 ms, lock if file missing **or content hash changes**. | `WM_DEVICECHANGE` only | Portable and robust; event-based detection to be added as an accelerator. |
+| D-011 | 2026-11-24 | No clipboard workflow; timed reveal with focus-loss hide and re-auth window. | Copy with auto-clear | Clipboard is readable by every process and synced by Windows clipboard history/cloud clipboard. |
+| D-012 | 2026-11-24 | Weak test KDF parameters exist only under `cfg(test)`; simulated USB drives and data-dir override only under `debug_assertions`. | Runtime flags | Release binaries cannot be configured into weaker modes. |
+| D-013 | 2026-11-24 | Tauri CSP `default-src 'self'`, no remote content, no FS/shell/clipboard/HTTP plugins; drive paths re-validated server-side against discovered drives. | Default Tauri template | Minimise WebView attack surface; never trust UI-supplied paths. |
+| D-014 | 2026-11-24 | Tests live inside the crate (`src/tests`). | `tests/` integration dir | Lets tests use `cfg(test)`-only weak KDF and internal attacker views without exporting them. |

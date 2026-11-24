@@ -1,0 +1,66 @@
+// Prevents an extra console window on Windows in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod state;
+mod system;
+
+use tauri::Manager;
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            #[allow(unused_mut)]
+            let mut data_dir = app.path().app_data_dir().expect("app data dir");
+            // Development builds only: isolate test vaults from the real one.
+            #[cfg(debug_assertions)]
+            if let Ok(dir) = std::env::var("VAULTKEY_DEV_DATA_DIR") {
+                data_dir = std::path::PathBuf::from(dir);
+            }
+            std::fs::create_dir_all(&data_dir)?;
+            let shared = state::Shared::new(data_dir);
+            system::spawn_monitor(app.handle().clone(), shared.clone());
+            app.manage(shared);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
+                // Lock on application termination.
+                if let Some(shared) = window.try_state::<state::Shared>() {
+                    shared.lock_now(None, "app_exit");
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_status,
+            commands::list_drives,
+            commands::create_vault,
+            commands::unlock_usb,
+            commands::unlock_recovery,
+            commands::lock,
+            commands::touch,
+            commands::vault_info,
+            commands::devices,
+            commands::enroll_usb,
+            commands::revoke_device,
+            commands::list_entries,
+            commands::entry_detail,
+            commands::reveal_secret,
+            commands::add_entry,
+            commands::update_entry,
+            commands::delete_entry,
+            commands::generate_password,
+            commands::password_strength,
+            commands::security_report,
+            commands::change_passphrase,
+            commands::rotate_recovery_code,
+            commands::write_backup,
+            commands::restore_backup,
+            commands::get_settings,
+            commands::set_settings,
+            commands::load_sample_entries,
+            commands::email_overview,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running VAULTKEY");
+}

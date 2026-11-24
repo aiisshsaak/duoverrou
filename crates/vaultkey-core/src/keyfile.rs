@@ -1,0 +1,116 @@
+//! USB key file (docs/USB_DEVICE_SPECIFICATION.md §3).
+//!
+//! The file is ordinary, copyable data. Its SHA-256 checksum detects
+//! corruption only; it is NOT an authenticity or anti-cloning mechanism.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use zeroize::Zeroizing;
+
+use crate::crypto::{random_key, sha256, SecretKey};
+use crate::error::{Result, VaultError};
+use crate::format::{Id, Role};
+
+pub const KEY_DIR: &str = "VAULTKEY";
+pub const KEY_EXT: &str = "vkkey";
+pub const BACKUP_EXT: &str = "vkbackup";
+pub const MAGIC: &[u8; 8] = b"VKUSBKEY";
+pub const FILE_LEN: usize = 128;
+const VERSION: u16 = 1;
+
+pub struct KeyFile {
+    pub vault_id: Id,
+    pub slot_id: Id,
+    pub role: Role,
+    pub sk: SecretKey,
+}
+
+impl KeyFile {
+    pub fn generate(vault_id: Id, role: Role) -> Self {
+        KeyFile { vault_id, slot_id: crate::crypto::random_array(), role, sk: random_key() }
+    }
+
+    pub fn encode(&self) -> Zeroizing<[u8; FILE_LEN]> {
+        let mut b = Zeroizing::new([0u8; FILE_LEN]);
+        b[0..8].copy_from_slice(MAGIC);
+        b[8..10].copy_from_slice(&VERSION.to_be_bytes());
+        b[10] = self.role.byte();
+        b[12..28].copy_from_slice(&self.vault_id);
+        b[28..44].copy_from_slice(&self.slot_id);
+        b[44..76].copy_from_slice(self.sk.as_ref());
+        let sum = sha256(&b[0..96]);
+        b[96..128].copy_from_slice(&sum);
+        b
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != FILE_LEN {
+            return Err(VaultError::InvalidKeyFile("wrong length"));
+        }
+        if &bytes[0..8] != MAGIC {
+            return Err(VaultError::InvalidKeyFile("not a VAULTKEY key file"));
+        }
+        if u16::from_be_bytes([bytes[8], bytes[9]]) != VERSION {
+            return Err(VaultError::InvalidKeyFile("unsupported version"));
+        }
+        if !crate::crypto::ct_eq(&sha256(&bytes[0..96]), &bytes[96..128]) {
+            return Err(VaultError::InvalidKeyFile("checksum mismatch (file corrupted)"));
+        }
+        if bytes[11] != 0 || bytes[76..96].iter().any(|&x| x != 0) {
+            return Err(VaultError::InvalidKeyFile("reserved bytes set"));
+        }
+        let role = Role::from_byte(bytes[10]).filter(|r| r.is_usb());
+        let role = role.ok_or(VaultError::InvalidKeyFile("invalid role"))?;
+        let mut sk = Zeroizing::new([0u8; 32]);
+        sk.copy_from_slice(&bytes[44..76]);
+        Ok(KeyFile {
+            vault_id: bytes[12..28].try_into().unwrap(),
+            slot_id: bytes[28..44].try_into().unwrap(),
+            role,
+            sk,
+        })
+    }
+
+    pub fn read(path: &Path) -> Result<Self> {
+        let meta = fs::metadata(path)?;
+        if meta.len() != FILE_LEN as u64 {
+            return Err(VaultError::InvalidKeyFile("wrong length"));
+        }
+        let bytes = Zeroizing::new(fs::read(path)?);
+        Self::decode(&bytes)
+    }
+
+    pub fn path_for(usb_root: &Path, vault_id: &Id) -> PathBuf {
+        usb_root.join(KEY_DIR).join(format!("{}.{KEY_EXT}", hex::encode(vault_id)))
+    }
+
+    pub fn backup_path_for(usb_root: &Path, vault_id: &Id) -> PathBuf {
+        usb_root.join(KEY_DIR).join(format!("{}.{BACKUP_EXT}", hex::encode(vault_id)))
+    }
+
+    /// Write atomically (temp file, flush to device, rename), then read back
+    /// and verify. Does not overwrite an existing key file; the caller decides.
+    pub fn write_to_usb(&self, usb_root: &Path, allow_overwrite: bool) -> Result<PathBuf> {
+        let path = Self::path_for(usb_root, &self.vault_id);
+        if path.exists() && !allow_overwrite {
+            return Err(VaultError::KeyFileExists);
+        }
+        fs::create_dir_all(path.parent().unwrap())?;
+        let tmp = path.with_extension("vkkey.tmp");
+        {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(self.encode().as_ref())?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, &path)?;
+        let check = Self::read(&path)?;
+        if !crate::crypto::ct_eq(check.sk.as_ref(), self.sk.as_ref())
+            || check.slot_id != self.slot_id
+        {
+            return Err(VaultError::InvalidKeyFile("read-back verification failed"));
+        }
+        Ok(path)
+    }
+}

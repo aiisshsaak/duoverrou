@@ -1,0 +1,48 @@
+use thiserror::Error;
+
+/// All errors surfaced by vaultkey-core.
+///
+/// Error messages never contain secret material. `AuthenticationFailed` is
+/// deliberately generic: it does not reveal whether the passphrase or the key
+/// file was wrong.
+#[derive(Debug, Error)]
+pub enum VaultError {
+    #[error("authentication failed: wrong passphrase, wrong key or revoked device")]
+    AuthenticationFailed,
+    #[error("vault header failed integrity verification (possible tampering)")]
+    HeaderTampered,
+    #[error("an encrypted record failed integrity verification (possible tampering)")]
+    RecordTampered,
+    #[error("invalid USB key file: {0}")]
+    InvalidKeyFile(&'static str),
+    #[error("this USB key belongs to a different vault")]
+    KeyFileVaultMismatch,
+    #[error("this USB key is not enrolled in the vault")]
+    SlotNotFound,
+    #[error("this USB key has been revoked")]
+    SlotRevoked,
+    #[error("key-derivation parameters are outside the accepted range")]
+    KdfParamsOutOfRange,
+    #[error("passphrase does not meet the minimum policy: {0}")]
+    WeakPassphrase(&'static str),
+    #[error("unsupported vault format or version")]
+    UnsupportedFormat,
+    #[error("invalid recovery code")]
+    InvalidRecoveryCode,
+    #[error("operation refused: {0}")]
+    PolicyViolation(&'static str),
+    #[error("item not found")]
+    NotFound,
+    #[error("a USB key for this vault already exists on that drive")]
+    KeyFileExists,
+    #[error("cryptographic operation failed")]
+    Crypto,
+    #[error("storage error: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("file error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("encoding error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+pub type Result<T> = std::result::Result<T, VaultError>;
