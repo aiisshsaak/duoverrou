@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VAULTKEY",
+  "productName": "DuoVerrou",
   "version": "0.1.0",
-  "identifier": "app.vaultkey.desktop",
+  "identifier": "app.duoverrou.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "VAULTKEY",
+        "title": "DuoVerrou",
         "width": 1320,
         "height": 840,
         "minWidth": 1040,

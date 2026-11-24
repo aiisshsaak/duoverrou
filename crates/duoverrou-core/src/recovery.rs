@@ -1,6 +1,6 @@
 //! Paper recovery code (docs/RECOVERY_DESIGN.md §1).
 //! 32-byte X25519 private key + 2-byte checksum, Base32 without padding,
-//! displayed as `VKR1-XXXXX-XXXXX-...`.
+//! displayed as `DVR1-XXXXX-XXXXX-...`.
 
 use data_encoding::BASE32_NOPAD;
 use zeroize::Zeroizing;
@@ -8,8 +8,8 @@ use zeroize::Zeroizing;
 use crate::crypto::{random_key, sha256, SecretKey};
 use crate::error::{Result, VaultError};
 
-const PREFIX: &str = "VKR1";
-const CHECK_LABEL: &[u8] = b"VAULTKEY/v1/recovery-code";
+const PREFIX: &str = "DVR1";
+const CHECK_LABEL: &[u8] = b"DUOVERROU/v1/recovery-code";
 
 fn checksum(key: &[u8]) -> [u8; 2] {
     let mut input = Zeroizing::new(CHECK_LABEL.to_vec());
@@ -42,7 +42,7 @@ impl RecoveryCode {
     }
 
     /// Parse hand-typed input. Forgiving for non-technical users: ignores
-    /// case, spaces and dashes; the `VKR1` prefix is optional; the digits
+    /// case, spaces and dashes; the `DVR1` prefix is optional; the digits
     /// 0/1/8 (absent from the Base32 alphabet) are read as O/I/B. The
     /// checksum still rejects any real typo before an unlock is attempted.
     pub fn parse(input: &str) -> Result<Self> {

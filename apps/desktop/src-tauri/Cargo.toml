@@ -1,8 +1,8 @@
 [package]
-name = "vaultkey-desktop"
+name = "duoverrou-desktop"
 version = "0.1.0"
 edition = "2021"
-description = "VAULTKEY desktop application"
+description = "DuoVerrou desktop application"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -12,7 +12,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-vaultkey-core = { version = "0.1.0", path = "../../../crates/vaultkey-core" }
+duoverrou-core = { version = "0.1.0", path = "../../../crates/duoverrou-core" }
 zeroize = "1.9.2"
 
 [target.'cfg(windows)'.dependencies]

@@ -1,4 +1,4 @@
-# VAULTKEY — Browser Extension Security Design (Phase 3)
+# DuoVerrou — Browser Extension Security Design (Phase 3)
 
 Status: design approved for implementation; no extension code shipped yet.
 
@@ -8,14 +8,14 @@ Status: design approved for implementation; no extension code shipped yet.
 Web page ── content script (isolated world) ── service worker (MV3)
                                                    │ chrome.runtime.connectNative
                                                    ▼
-                                     vaultkey-native-host.exe (stdio, per-user)
+                                     duoverrou-native-host.exe (stdio, per-user)
                                                    │ named pipe, per-user ACL
                                                    ▼
-                                     VAULTKEY desktop (Rust) — decides everything
+                                     DuoVerrou desktop (Rust) — decides everything
 ```
 
 - Chromium **native messaging** (no localhost HTTP server, no WebSocket): the browser launches the host only for extension IDs listed in the host manifest `allowed_origins` (`chrome-extension://<pinned id>/`).
-- Host ↔ desktop: Windows named pipe `\\.\pipe\vaultkey-<user SID>` with a DACL restricted to the current user; the desktop verifies the client process image path and Authenticode signature (release builds).
+- Host ↔ desktop: Windows named pipe `\\.\pipe\duoverrou-<user SID>` with a DACL restricted to the current user; the desktop verifies the client process image path and Authenticode signature (release builds).
 - Session key: X25519 pairing on first install, confirmed by the user in the desktop app (6-digit comparison code); later messages are AEAD-encrypted under the pairing key so a different same-user process cannot simply replay requests through the pipe.
 
 ## 2. Fill protocol
@@ -40,7 +40,7 @@ Web page ── content script (isolated world) ── service worker (MV3)
 | Malicious extension impersonating ours | Native host `allowed_origins` pinned to our ID; pairing confirmation in desktop. |
 | Compromised extension | Can only request fills for sites the user visits and approves; cannot enumerate the vault. A compromised extension can read filled values from the DOM — outside protection boundary. |
 | Same-user malware talking to the pipe | Pairing key + process verification raise the bar; full same-user compromise is out of scope (THREAT_MODEL #4). |
-| Clickjacking on fill | Fill only on user gesture (click on the VAULTKEY in-field icon or keyboard shortcut). |
+| Clickjacking on fill | Fill only on user gesture (click on the DuoVerrou in-field icon or keyboard shortcut). |
 
 ## 4. Permissions (manifest)
 

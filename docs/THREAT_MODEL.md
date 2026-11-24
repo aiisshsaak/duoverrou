@@ -1,4 +1,4 @@
-# VAULTKEY — Threat Model
+# DuoVerrou — Threat Model
 
 Method: asset-centric + STRIDE over the components in `SYSTEM_ARCHITECTURE.md`. Written **before** the encryption implementation and reviewed against it on 2026-11-24.
 
@@ -9,7 +9,7 @@ Method: asset-centric + STRIDE over the components in `SYSTEM_ARCHITECTURE.md`. 
 | A1 | Vault plaintext (credentials, notes, recovery codes, 2FA info) | Critical |
 | A2 | VEK (vault encryption key) | Critical |
 | A3 | Master passphrase | Critical |
-| A4 | USB slot private keys (`.vkkey` files) | High (one factor of two) |
+| A4 | USB slot private keys (`.dvkey` files) | High (one factor of two) |
 | A5 | Recovery code (paper) | Critical (single factor by design, offline) |
 | A6 | OAuth tokens for email providers (Phase 4) | High |
 | A7 | Metadata (number of records, device roles, timestamps) | Low–Medium |
@@ -34,11 +34,11 @@ Legend: **M** = mitigated, **P** = partially mitigated, **O** = outside protecti
 | # | Scenario | Result | How / why |
 |---|---|---|---|
 | 1 | **Stolen USB drive** (no passphrase, no vault file) | M | Key file contains only an X25519 private key. Without the vault header there is nothing to attack. |
-| 1b | Stolen **backup/recovery USB carrying a `.vkbackup`** | P | Attacker holds key file + full encrypted vault → **offline passphrase guessing** limited only by Argon2id cost and passphrase strength. Mitigation: passphrase policy (min. length), Argon2id calibrated ≥ ~1 s / 256 MiB, user revokes the slot → VEK rotation makes the stolen backup's VEK useless for *future* data (old data in that backup stays exposed to a successful guesser). |
+| 1b | Stolen **backup/recovery USB carrying a `.dvbackup`** | P | Attacker holds key file + full encrypted vault → **offline passphrase guessing** limited only by Argon2id cost and passphrase strength. Mitigation: passphrase policy (min. length), Argon2id calibrated ≥ ~1 s / 256 MiB, user revokes the slot → VEK rotation makes the stolen backup's VEK useless for *future* data (old data in that backup stays exposed to a successful guesser). |
 | 2 | **Cloned USB drive** | P | Key files are ordinary files; a clone works exactly like the original (tested: `cloned_key_file_unlocks_identically`). Clones **cannot be detected with certainty**. Mitigation: the passphrase is still required; slot revocation + VEK rotation disables all copies of a slot at once. |
 | 3 | **Stolen computer** (powered off / locked app) | M | Vault file holds only ciphertext; no USB key material is stored on the PC (the app never caches key files). Requires USB + passphrase. |
 | 3b | Stolen computer **while vault unlocked** | P | Removal of the USB locks; inactivity timeout locks; OS lock/sleep locks (Phase 2). A thief who keeps the USB inserted and the session active before timeout has access. |
-| 4 | **Malware infection** (T-MAL) | O | Same-user malware can keylog the passphrase, copy the key file when the USB is inserted, and read process memory while unlocked. VAULTKEY cannot defend against a compromised endpoint. Reduced exposure: secrets only in memory while unlocked; no clipboard use; reveal disabled by default. |
+| 4 | **Malware infection** (T-MAL) | O | Same-user malware can keylog the passphrase, copy the key file when the USB is inserted, and read process memory while unlocked. DuoVerrou cannot defend against a compromised endpoint. Reduced exposure: secrets only in memory while unlocked; no clipboard use; reveal disabled by default. |
 | 5 | **Malicious browser extension** | P (Phase 3) | Desktop app verifies origin independently, exact eTLD+1/host match, user approval per fill, native-messaging allow-list by extension id. A malicious extension with page access can still read a filled password from the DOM: **O** for filled credentials. |
 | 6 | **Keylogger** | O | Captures passphrase. The second factor (USB key file) still must be stolen; a keylogger *plus* file access (T-MAL) defeats both. |
 | 7 | **Database theft** | M | Per-record XChaCha20-Poly1305; VEK only HPKE-wrapped. Attacker needs a key file *and* the passphrase. |

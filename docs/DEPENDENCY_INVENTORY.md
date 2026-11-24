@@ -1,8 +1,8 @@
-# VAULTKEY — Dependency Inventory
+# DuoVerrou — Dependency Inventory
 
 Exact transitive versions are pinned by `Cargo.lock` and `apps/desktop/package-lock.json` (both committed). A machine-readable SBOM (CycloneDX) is generated at release time (`RELEASE_CHECKLIST.md` step 9).
 
-## Security-critical Rust crates (`vaultkey-core`)
+## Security-critical Rust crates (`duoverrou-core`)
 
 | Crate | Version | Purpose | Notes |
 |---|---|---|---|

@@ -346,7 +346,7 @@ impl LockedVault {
     }
 }
 
-/// Inspect a `.vkbackup` (or any vault file) without unlocking.
+/// Inspect a `.dvbackup` (or any vault file) without unlocking.
 pub fn inspect_backup(path: &Path) -> Result<BackupInfo> {
     let v = LockedVault::open(path)?;
     let modified_at = std::fs::metadata(path)?
@@ -750,7 +750,7 @@ impl Session {
     /// File name used for backups in ordinary folders (e.g. a OneDrive or
     /// Dropbox folder). Contains only the public vault id.
     pub fn folder_backup_name(vault_id: &Id) -> String {
-        format!("VAULTKEY-{}.vkbackup", hex::encode(vault_id))
+        format!("DUOVERROU-{}.dvbackup", hex::encode(vault_id))
     }
 
     /// Write an encrypted backup into an existing folder (cloud sync folder).
@@ -766,7 +766,7 @@ impl Session {
     /// then re-opened to validate its header.
     pub fn write_backup_file(&self, dest: &Path) -> Result<PathBuf> {
         let dest = dest.to_path_buf();
-        let tmp = dest.with_extension("vkbackup.tmp");
+        let tmp = dest.with_extension("dvbackup.tmp");
         let _ = std::fs::remove_file(&tmp);
         self.conn.execute("VACUUM INTO ?1", params![tmp.to_string_lossy()])?;
         std::fs::rename(&tmp, &dest)?;

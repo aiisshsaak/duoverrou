@@ -1,4 +1,4 @@
-# VAULTKEY — Security Audit Checklist
+# DuoVerrou — Security Audit Checklist
 
 Mark each item with evidence (test name, commit, reviewer) before release.
 
@@ -6,7 +6,7 @@ Mark each item with evidence (test name, commit, reviewer) before release.
 - [x] No custom primitives; only Argon2id, HPKE (RFC 9180), XChaCha20-Poly1305, HKDF-SHA256, HMAC-SHA256 from maintained crates
 - [x] All randomness from OS CSPRNG (`getrandom`)
 - [x] Unique random nonces (192-bit) per record write; HPKE ephemeral per seal
-- [x] Domain separation labels on every derivation, AAD and MAC (`VAULTKEY/v1/...`)
+- [x] Domain separation labels on every derivation, AAD and MAC (`DUOVERROU/v1/...`)
 - [x] Header MAC verified before a session is created; constant-time compares
 - [x] KDF parameter ceiling on unlock (DoS)
 - [x] Versioned formats (`version` checked strictly)
@@ -34,7 +34,7 @@ Mark each item with evidence (test name, commit, reviewer) before release.
 - [x] Reveal: timed, focus-loss hide, re-auth window; no clipboard
 - [x] Lock on USB removal, inactivity, OS lock, sleep, exit, manual
 - [x] Dev-only hooks compiled out of release (`debug_assertions`)
-- [ ] Release build reviewed for absence of `VAULTKEY_DEV_*` strings
+- [ ] Release build reviewed for absence of `DUOVERROU_DEV_*` strings
 
 ## Supply chain & release
 - [x] `Cargo.lock` and `package-lock.json` committed; exact npm pins

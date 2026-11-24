@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// All errors surfaced by vaultkey-core.
+/// All errors surfaced by duoverrou-core.
 ///
 /// Error messages never contain secret material. `AuthenticationFailed` is
 /// deliberately generic: it does not reveal whether the passphrase or the key

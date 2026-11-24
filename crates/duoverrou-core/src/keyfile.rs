@@ -13,10 +13,10 @@ use crate::crypto::{random_key, sha256, SecretKey};
 use crate::error::{Result, VaultError};
 use crate::format::{Id, Role};
 
-pub const KEY_DIR: &str = "VAULTKEY";
-pub const KEY_EXT: &str = "vkkey";
-pub const BACKUP_EXT: &str = "vkbackup";
-pub const MAGIC: &[u8; 8] = b"VKUSBKEY";
+pub const KEY_DIR: &str = "DUOVERROU";
+pub const KEY_EXT: &str = "dvkey";
+pub const BACKUP_EXT: &str = "dvbackup";
+pub const MAGIC: &[u8; 8] = b"DVUSBKEY";
 pub const FILE_LEN: usize = 128;
 const VERSION: u16 = 1;
 
@@ -50,7 +50,7 @@ impl KeyFile {
             return Err(VaultError::InvalidKeyFile("wrong length"));
         }
         if &bytes[0..8] != MAGIC {
-            return Err(VaultError::InvalidKeyFile("not a VAULTKEY key file"));
+            return Err(VaultError::InvalidKeyFile("not a DuoVerrou key file"));
         }
         if u16::from_be_bytes([bytes[8], bytes[9]]) != VERSION {
             return Err(VaultError::InvalidKeyFile("unsupported version"));
@@ -98,7 +98,7 @@ impl KeyFile {
             return Err(VaultError::KeyFileExists);
         }
         fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension("vkkey.tmp");
+        let tmp = path.with_extension("dvkey.tmp");
         {
             let mut f = fs::File::create(&tmp)?;
             f.write_all(self.encode().as_ref())?;

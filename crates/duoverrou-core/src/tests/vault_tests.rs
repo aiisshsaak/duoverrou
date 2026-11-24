@@ -124,7 +124,7 @@ fn cloned_key_file_unlocks_identically() {
     let vid = s.vault_id();
     drop(s);
     let clone_root = env.root.join("clone");
-    std::fs::create_dir_all(clone_root.join("VAULTKEY")).unwrap();
+    std::fs::create_dir_all(clone_root.join("DUOVERROU")).unwrap();
     std::fs::copy(KeyFile::path_for(&env.usb1, &vid), KeyFile::path_for(&clone_root, &vid)).unwrap();
     assert!(LockedVault::open(&env.vault).unwrap().unlock_with_usb(&KeyFile::path_for(&clone_root, &vid), PW).is_ok());
 }
@@ -140,7 +140,7 @@ fn revoked_slot_cannot_unlock_and_old_vek_cannot_read_new_data() {
     s.add_entry(sample_entry("Old entry", SECRET)).unwrap();
 
     // Attacker (holder of USB 02) keeps a copy of the vault and their key.
-    let attacker_copy = env.root.join("attacker.vkdb");
+    let attacker_copy = env.root.join("attacker.dvdb");
     std::fs::copy(&env.vault, &attacker_copy).unwrap();
     let key2 = KeyFile::path_for(&env.usb2, &vid);
     let old_session = LockedVault::open(&attacker_copy).unwrap().unlock_with_usb(&key2, PW).unwrap();
@@ -250,7 +250,7 @@ fn no_plaintext_on_disk() {
     s.enroll_usb(PW, &env.usb3, Role::RecoveryUsb, "USB 03").unwrap();
     drop(s);
     let mut files = vec![env.vault.clone()];
-    files.extend(std::fs::read_dir(env.usb3.join("VAULTKEY")).unwrap().map(|e| e.unwrap().path()));
+    files.extend(std::fs::read_dir(env.usb3.join("DUOVERROU")).unwrap().map(|e| e.unwrap().path()));
     for f in files {
         let bytes = std::fs::read(&f).unwrap();
         for needle in [SECRET, "SyntheticUniqueTitleQ7", "SyntheticUniqueNoteW3", "accounts.example.test", PW] {
@@ -291,7 +291,7 @@ fn recovery_code_unlock_and_passphrase_reset() {
     s.change_passphrase(None, PW2, &KdfPolicy::insecure_for_tests()).unwrap();
     drop(s);
     assert!(unlock1(&env, &vid, PW2).is_ok());
-    assert!(LockedVault::open(&env.vault).unwrap().unlock_with_recovery_code("VKR1-AAAAA").is_err());
+    assert!(LockedVault::open(&env.vault).unwrap().unlock_with_recovery_code("DVR1-AAAAA").is_err());
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn restore_from_recovery_usb_on_clean_machine() {
     let backup = KeyFile::backup_path_for(&env.usb3, &vid);
     let info = inspect_backup(&backup).unwrap();
     assert_eq!(info.vault_id, hex::encode(vid));
-    let new_pc = env.root.join("newpc").join("vault.vkdb");
+    let new_pc = env.root.join("newpc").join("vault.dvdb");
     let lv = restore_backup(&backup, &new_pc).unwrap();
     let s = lv.unlock_with_usb(&KeyFile::path_for(&env.usb3, &vid), PW).unwrap();
     assert_eq!(s.get_entry(&s.list_entries().unwrap()[0].id).unwrap().data.password, SECRET);
@@ -356,7 +356,7 @@ fn restore_backup_then_recovery_code() {
     let vid = s.vault_id();
     s.enroll_usb(PW, &env.usb3, Role::RecoveryUsb, "USB 03").unwrap();
     drop(s);
-    let new_pc = env.root.join("newpc").join("vault.vkdb");
+    let new_pc = env.root.join("newpc").join("vault.dvdb");
     let lv = restore_backup(&KeyFile::backup_path_for(&env.usb3, &vid), &new_pc).unwrap();
     let mut s = lv.unlock_with_recovery_code(&code.display()).unwrap();
     s.change_passphrase(None, PW2, &KdfPolicy::insecure_for_tests()).unwrap();

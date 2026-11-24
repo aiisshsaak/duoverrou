@@ -63,7 +63,7 @@ export function BackupsScreen() {
         <div className="card">
           <h3>Restoring on a new computer</h3>
           <ol className="small" style={{ paddingLeft: 18, margin: 0, color: "var(--text-2)" }}>
-            <li>Install VAULTKEY and choose <b>Restore from recovery USB</b>.</li>
+            <li>Install DuoVerrou and choose <b>Restore from recovery USB</b>.</li>
             <li>Insert your recovery USB; the encrypted backup is copied.</li>
             <li>Unlock with that USB + passphrase, or with your recovery code.</li>
             <li>If you used the code: set a new passphrase and replace the code.</li>

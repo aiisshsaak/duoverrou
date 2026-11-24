@@ -44,7 +44,7 @@ export function UsbScreen() {
         <div className="grid g3 small">
           <div><b>Copyable by design.</b> <span className="muted">A USB key is an ordinary file. A copy works like the original and cannot be reliably detected — your passphrase is always the second barrier.</span></div>
           <div><b>Revoking re-encrypts.</b> <span className="muted">Revoking a key rotates your vault key and re-encrypts every record, so every copy of that key stops working immediately.</span></div>
-          <div><b>No serial numbers.</b> <span className="muted">VAULTKEY never trusts drive names, serials or IDs — they are trivially cloned. Only the random key inside the file matters.</span></div>
+          <div><b>No serial numbers.</b> <span className="muted">DuoVerrou never trusts drive names, serials or IDs — they are trivially cloned. Only the random key inside the file matters.</span></div>
         </div>
       </div>
 

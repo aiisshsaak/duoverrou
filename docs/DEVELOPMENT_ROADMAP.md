@@ -1,10 +1,10 @@
-# VAULTKEY — Development Roadmap
+# DuoVerrou — Development Roadmap
 
 ## Milestones
 
 | # | Milestone | Content | Status |
 |---|---|---|---|
-| M1 | Security foundation | Threat model, crypto spec, key hierarchy, USB & recovery protocols; `vaultkey-core` with vault create/unlock, HPKE slots, record AEAD, enrol/revoke/rotate, recovery code, backups; 37 security tests | **Done** |
+| M1 | Security foundation | Threat model, crypto spec, key hierarchy, USB & recovery protocols; `duoverrou-core` with vault create/unlock, HPKE slots, record AEAD, enrol/revoke/rotate, recovery code, backups; 37 security tests | **Done** |
 | M2 | Desktop GUI (Windows) | Tauri + React: onboarding, unlock, restore, dashboard, vault, USB devices, security center, backups, settings, prototype screens for email/passkeys; lock on USB removal / inactivity / OS lock / sleep / exit | **Done (dev build)**; real-hardware test pending |
 | M3 | Hardening I | `WM_DEVICECHANGE` accelerator, `VirtualLock` for key pages, crash-dump suppression, cargo-fuzz targets, `cargo deny`/`audit` in CI, passphrase generator (EFF list), zxcvbn | Next |
 | M4 | Vault features | Import (Bitwarden/KeePass/1Password/Chrome CSV), authenticated encrypted export, rollback detection (generation pinned on USB), recovery drill | |

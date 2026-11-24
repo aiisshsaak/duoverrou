@@ -38,7 +38,7 @@ impl Env {
             p
         };
         Env {
-            vault: root.join("pc").join("vault.vkdb"),
+            vault: root.join("pc").join("vault.dvdb"),
             usb1: mk("usb1"),
             usb2: mk("usb2"),
             usb3: mk("usb3"),

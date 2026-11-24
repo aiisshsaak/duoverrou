@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
-use vaultkey_core::Session;
+use duoverrou_core::Session;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -78,7 +78,7 @@ impl Shared {
     }
 
     pub fn vault_path(&self) -> PathBuf {
-        self.data_dir.join("vault.vkdb")
+        self.data_dir.join("vault.dvdb")
     }
 
     pub fn lock_inner(&self) -> MutexGuard<'_, Inner> {

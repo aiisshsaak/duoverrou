@@ -152,7 +152,7 @@ export function PassphraseDialog({ title, sub, confirmLabel = "Confirm", danger,
 }
 
 // ------------------------------------------------------------------ recovery code display
-/** "VKR1-ABCDE-FGHIJ-…" → ["ABCDE", "FGHIJ", …] (the VKR1 prefix is not a box). */
+/** "DVR1-ABCDE-FGHIJ-…" → ["ABCDE", "FGHIJ", …] (the DVR1 prefix is not a box). */
 export function codeGroups(code: string): string[] {
   return code.split("-").slice(1);
 }
@@ -181,10 +181,10 @@ export function RecoveryCodeView({ code }: { code: string }) {
       </div>
       {/* Only visible when printing */}
       <div className="print-sheet">
-        <h1>VAULTKEY — Recovery code</h1>
+        <h1>DuoVerrou — Recovery code</h1>
         <p>Printed {new Date().toLocaleDateString()}</p>
         <div className="print-grid">{groups.map((g, i) => <div key={i}><small>{i + 1}</small> {g}</div>)}</div>
-        <p>Use this code if you forget your master passphrase or lose all your USB keys:<br />open VAULTKEY → “Forgot passphrase or lost all USB keys?” → type the 11 boxes in order.</p>
+        <p>Use this code if you forget your master passphrase or lose all your USB keys:<br />open DuoVerrou → “Forgot passphrase or lost all USB keys?” → type the 11 boxes in order.</p>
         <p><b>Keep this sheet in a safe place, away from your USB keys. Anyone holding it can open your vault.</b></p>
       </div>
     </div>

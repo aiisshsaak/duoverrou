@@ -1,4 +1,4 @@
-//! VAULTKEY core: zero-knowledge vault, USB key slots, recovery.
+//! DuoVerrou core: zero-knowledge vault, USB key slots, recovery.
 //!
 //! Design documents: `docs/CRYPTOGRAPHIC_SPECIFICATION.md`,
 //! `docs/USB_DEVICE_SPECIFICATION.md`, `docs/RECOVERY_DESIGN.md`.

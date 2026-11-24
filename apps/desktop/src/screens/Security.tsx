@@ -60,7 +60,7 @@ export function SecurityScreen({ go }: { go: (p: Page) => void }) {
 
       <div className="grid g2">
         <div className="card">
-          <h3>What VAULTKEY protects you against</h3>
+          <h3>What DuoVerrou protects you against</h3>
           <div className="list">{PROTECTED.map(([t, d]) => <div className="list-row" key={t}><Icon name="check" size={16} /><div><div style={{ fontWeight: 550 }}>{t}</div><div className="small muted">{d}</div></div></div>)}</div>
         </div>
         <div className="card">

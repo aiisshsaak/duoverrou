@@ -16,7 +16,7 @@ fn main() {
             let mut data_dir = app.path().app_data_dir().expect("app data dir");
             // Development builds only: isolate test vaults from the real one.
             #[cfg(debug_assertions)]
-            if let Ok(dir) = std::env::var("VAULTKEY_DEV_DATA_DIR") {
+            if let Ok(dir) = std::env::var("DUOVERROU_DEV_DATA_DIR") {
                 data_dir = std::path::PathBuf::from(dir);
             }
             std::fs::create_dir_all(&data_dir)?;
@@ -70,5 +70,5 @@ fn main() {
             commands::restore_from_folder,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running VAULTKEY");
+        .expect("error while running DuoVerrou");
 }

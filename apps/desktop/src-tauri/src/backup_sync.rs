@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Serialize;
-use vaultkey_core::keyfile::KeyFile;
-use vaultkey_core::{inspect_backup, Role, Session, SlotStatus};
+use duoverrou_core::keyfile::KeyFile;
+use duoverrou_core::{inspect_backup, Role, Session, SlotStatus};
 
 use crate::state::{Settings, Shared};
 

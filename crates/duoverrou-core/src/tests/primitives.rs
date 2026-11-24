@@ -45,8 +45,8 @@ fn format_v1_subkey_vectors() {
     let k_rec = crypto::hkdf_sha256(&vek, None, INFO_RECORD_KEY);
     let k_mac = crypto::hkdf_sha256(&vek, None, INFO_HEADER_MAC);
     assert_ne!(k_rec.as_ref(), k_mac.as_ref());
-    assert_eq!(hex::encode(k_rec.as_ref()), "b0a168d589ede72e413355c731344aca3af7d0bb1c7172a24972e002ecb77749");
-    assert_eq!(hex::encode(k_mac.as_ref()), "aefd591d238d52c68434ab5955d51b41b4cefa90032abb7b5235274ccd09a09a");
+    assert_eq!(hex::encode(k_rec.as_ref()), "b30af54ebb478986213a85d33bd1a1d44b53b63907d20ec250da893a17e01da8");
+    assert_eq!(hex::encode(k_mac.as_ref()), "e992c32f450f5f9011f15edeed29a69c96d4e52abd8e5a6935e1fe3f6536ac50");
 }
 
 #[test]
@@ -155,7 +155,7 @@ proptest! {
 fn recovery_code_roundtrip_and_typo_detection() {
     let c = RecoveryCode::generate();
     let shown = c.display();
-    assert!(shown.starts_with("VKR1-"));
+    assert!(shown.starts_with("DVR1-"));
     let parsed = RecoveryCode::parse(&shown.to_lowercase().replace('-', " ")).unwrap();
     assert_eq!(parsed.key.as_ref(), c.key.as_ref());
     // Single-character typo is rejected by the checksum.
@@ -170,7 +170,7 @@ fn recovery_code_roundtrip_and_typo_detection() {
 fn recovery_code_input_is_forgiving() {
     let c = RecoveryCode::generate();
     let shown = c.display();
-    let body = shown.strip_prefix("VKR1-").unwrap();
+    let body = shown.strip_prefix("DVR1-").unwrap();
     // Without prefix, lowercase, spaces instead of dashes.
     let p = RecoveryCode::parse(&body.to_lowercase().replace('-', " ")).unwrap();
     assert_eq!(p.key.as_ref(), c.key.as_ref());

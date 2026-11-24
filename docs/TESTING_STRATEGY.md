@@ -1,14 +1,14 @@
-# VAULTKEY — Testing Strategy & Test Plan
+# DuoVerrou — Testing Strategy & Test Plan
 
 ## 1. Layers
 
 | Layer | Tooling | Location | Runs |
 |---|---|---|---|
-| Known-answer tests (SHA-256, HKDF RFC 5869, HMAC RFC 4231) | `cargo test` | `crates/vaultkey-core/src/tests/primitives.rs` | every build |
+| Known-answer tests (SHA-256, HKDF RFC 5869, HMAC RFC 4231) | `cargo test` | `crates/duoverrou-core/src/tests/primitives.rs` | every build |
 | Format regression vectors (subkey derivation) | `cargo test` | same | every build |
 | Property-based tests (AEAD round-trip & bit-flip, parsers never panic, generator) | `proptest` | same | every build |
 | Security scenario tests (attacks & recovery) | `cargo test` | `src/tests/vault_tests.rs` | every build |
-| Desktop backend unit tests (domain normalisation) | `cargo test -p vaultkey-desktop` | `apps/desktop/src-tauri/src/commands.rs` | every build |
+| Desktop backend unit tests (domain normalisation) | `cargo test -p duoverrou-desktop` | `apps/desktop/src-tauri/src/commands.rs` | every build |
 | Type checking | `tsc --noEmit` | `apps/desktop` | every build |
 | Fuzzing (key file, header JSON, recovery code) | `cargo-fuzz` | `fuzz/` (M3) | nightly |
 | Manual GUI + real hardware | checklist §3 | — | each release |
@@ -58,7 +58,7 @@ USB drives are simulated with temp directories in automated tests (key-file logi
 7. Forget-passphrase flow with recovery code; set new passphrase; old fails, new works with both USBs.
 8. Second clean PC: restore from recovery USB; unlock with recovery USB; then with recovery code.
 9. Corrupt key file (hex edit) → "corrupted" message, no crash.
-10. Inspect `%APPDATA%\app.vaultkey.desktop\vault.vkdb` and USB files for synthetic test strings (must be absent).
+10. Inspect `%APPDATA%\app.duoverrou.desktop\vault.dvdb` and USB files for synthetic test strings (must be absent).
 
 ## 4. Rules
 
@@ -67,7 +67,7 @@ USB drives are simulated with temp directories in automated tests (key-file logi
 
 ## 5. GUI verification log
 
-**2026-11-24: dev build, simulated drives** (`VAULTKEY_DEV_SIMULATED_USB`), driven end-to-end on Windows 11. Verified:
+**2026-11-24: dev build, simulated drives** (`DUOVERROU_DEV_SIMULATED_USB`), driven end-to-end on Windows 11. Verified:
 
 - Onboarding: drive detection, passphrase strength meter, no-backdoor acknowledgement, vault creation (in-app Argon2id calibration: 512 MiB, t = 17, p = 4).
 - Recovery code display, and confirmation by re-typing its groups.

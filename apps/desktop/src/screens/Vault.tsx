@@ -85,7 +85,7 @@ function EmptyVault({ onAdd, onSamples }: { onAdd: () => void; onSamples: () => 
     <div className="card empty">
       <Icon name="vault" size={40} />
       <h3>Your vault is empty</h3>
-      <p>Add your first account, or load a set of clearly fake demo accounts to explore VAULTKEY.</p>
+      <p>Add your first account, or load a set of clearly fake demo accounts to explore DuoVerrou.</p>
       <div className="row" style={{ justifyContent: "center", marginTop: 14 }}>
         <button className="btn primary" onClick={onAdd}><Icon name="plus" size={16} />Add account</button>
         <button className="btn" onClick={onSamples}>Load synthetic demo data</button>
@@ -179,7 +179,7 @@ function Detail({ id, summary, onEdit, onDeleted }: { id: string; summary?: Entr
         <div className="k">Dates</div><div className="v small muted">Created {fmtDate(d.created_at)} · password changed {fmtDate(d.password_changed_at)}{d.expires_after_days ? ` · renew every ${d.expires_after_days} days` : ""}</div>
       </div>
       <div className="divider" />
-      <div className="banner info"><Icon name="info" /><div className="b-text">VAULTKEY never copies passwords to the clipboard. Revealed values hide after {revealSecs} s or when this window loses focus. Secure browser autofill arrives with the extension (Phase 3). Watch out when screen sharing.</div></div>
+      <div className="banner info"><Icon name="info" /><div className="b-text">DuoVerrou never copies passwords to the clipboard. Revealed values hide after {revealSecs} s or when this window loses focus. Secure browser autofill arrives with the extension (Phase 3). Watch out when screen sharing.</div></div>
 
       {reauthFor && <PassphraseDialog title="Confirm it's you" sub="Your re-authentication window expired. Enter your master passphrase to reveal this secret." confirmLabel="Reveal" onClose={() => setReauthFor(null)} onSubmit={(p) => doReveal(reauthFor, p)} />}
       {confirmDel && (

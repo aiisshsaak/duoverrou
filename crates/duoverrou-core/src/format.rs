@@ -6,17 +6,17 @@ use std::time::Instant;
 
 use crate::error::{Result, VaultError};
 
-pub const FORMAT_NAME: &str = "VAULTKEY-VAULT";
+pub const FORMAT_NAME: &str = "DUOVERROU-VAULT";
 pub const FORMAT_VERSION: u32 = 1;
 pub const MAX_SLOTS: usize = 16;
 
-pub const INFO_SLOT: &[u8] = b"VAULTKEY/v1/slot";
-pub const AAD_SLOT: &[u8] = b"VAULTKEY/v1/slot-aad";
-pub const AAD_RECORD: &[u8] = b"VAULTKEY/v1/record";
-pub const HDR_MAC_LABEL: &[u8] = b"VAULTKEY/v1/header";
-pub const INFO_RECORD_KEY: &[u8] = b"VAULTKEY/v1/record-key";
-pub const INFO_HEADER_MAC: &[u8] = b"VAULTKEY/v1/header-mac";
-pub const INFO_PW_CHECK: &[u8] = b"VAULTKEY/v1/passphrase-check";
+pub const INFO_SLOT: &[u8] = b"DUOVERROU/v1/slot";
+pub const AAD_SLOT: &[u8] = b"DUOVERROU/v1/slot-aad";
+pub const AAD_RECORD: &[u8] = b"DUOVERROU/v1/record";
+pub const HDR_MAC_LABEL: &[u8] = b"DUOVERROU/v1/header";
+pub const INFO_RECORD_KEY: &[u8] = b"DUOVERROU/v1/record-key";
+pub const INFO_HEADER_MAC: &[u8] = b"DUOVERROU/v1/header-mac";
+pub const INFO_PW_CHECK: &[u8] = b"DUOVERROU/v1/passphrase-check";
 
 pub type Id = [u8; 16];
 

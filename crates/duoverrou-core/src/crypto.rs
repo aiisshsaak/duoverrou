@@ -21,7 +21,7 @@ type Kem = X25519HkdfSha256;
 
 pub const KEY_LEN: usize = 32;
 pub const XNONCE_LEN: usize = 24;
-pub const PSK_ID: &[u8] = b"VAULTKEY/v1/passphrase";
+pub const PSK_ID: &[u8] = b"DUOVERROU/v1/passphrase";
 
 pub type SecretKey = Zeroizing<[u8; KEY_LEN]>;
 

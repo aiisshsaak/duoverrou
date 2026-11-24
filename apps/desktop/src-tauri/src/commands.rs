@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
-use vaultkey_core::entry::{Classification, EntryInput, EntrySummary};
-use vaultkey_core::generator::{self, GeneratorOptions};
-use vaultkey_core::keyfile::KeyFile;
-use vaultkey_core::usb::{self, KeyPresence, RemovableDrive};
-use vaultkey_core::vault::{AuthMethod, DeviceView, SecurityReport, VaultInfo};
-use vaultkey_core::{KdfPolicy, LockedVault, Role, Session, SlotStatus, VaultError};
+use duoverrou_core::entry::{Classification, EntryInput, EntrySummary};
+use duoverrou_core::generator::{self, GeneratorOptions};
+use duoverrou_core::keyfile::KeyFile;
+use duoverrou_core::usb::{self, KeyPresence, RemovableDrive};
+use duoverrou_core::vault::{AuthMethod, DeviceView, SecurityReport, VaultInfo};
+use duoverrou_core::{KdfPolicy, LockedVault, Role, Session, SlotStatus, VaultError};
 use zeroize::Zeroizing;
 
 use crate::state::{Settings, Shared};
@@ -63,11 +63,11 @@ pub struct DriveView {
 
 pub fn discovered_drives() -> Vec<(RemovableDrive, bool)> {
     let mut out: Vec<(RemovableDrive, bool)> = usb::list_removable_drives().into_iter().map(|d| (d, false)).collect();
-    // Development builds only: treat sub-folders of VAULTKEY_DEV_SIMULATED_USB
+    // Development builds only: treat sub-folders of DUOVERROU_DEV_SIMULATED_USB
     // as removable drives so the GUI can be exercised without hardware.
     // This code is compiled out of release builds.
     #[cfg(debug_assertions)]
-    if let Ok(dir) = std::env::var("VAULTKEY_DEV_SIMULATED_USB") {
+    if let Ok(dir) = std::env::var("DUOVERROU_DEV_SIMULATED_USB") {
         if let Ok(rd) = std::fs::read_dir(dir) {
             for e in rd.flatten().filter(|e| e.path().is_dir()) {
                 let name = e.file_name().to_string_lossy().to_string();
@@ -113,7 +113,7 @@ pub async fn list_drives(state: State<'_, Shared>) -> R<Vec<DriveView>> {
                 let has_key = vid.as_ref().is_some_and(|v| d.key_files.contains(v));
                 let has_backup = vid.as_ref().is_some_and(|v| d.has_backup.contains(v));
                 let backup = vid.as_ref().filter(|_| has_backup).and_then(|v| {
-                    vaultkey_core::inspect_backup(&d.root.join("VAULTKEY").join(format!("{v}.vkbackup"))).ok()
+                    duoverrou_core::inspect_backup(&d.root.join("DUOVERROU").join(format!("{v}.dvbackup"))).ok()
                 });
                 DriveView {
                     root: d.root.to_string_lossy().to_string(),
@@ -150,7 +150,7 @@ pub fn app_status(state: State<'_, Shared>) -> AppStatus {
         vault_exists: sh.vault_path().exists(),
         unlocked: sh.lock_inner().session.is_some(),
         vault_id: current_vault_id(sh),
-        dev_simulated_usb: cfg!(debug_assertions) && std::env::var("VAULTKEY_DEV_SIMULATED_USB").is_ok(),
+        dev_simulated_usb: cfg!(debug_assertions) && std::env::var("DUOVERROU_DEV_SIMULATED_USB").is_ok(),
     }
 }
 
@@ -197,7 +197,7 @@ pub async fn create_vault(app: AppHandle, state: State<'_, Shared>, passphrase: 
     blocking(move || {
         let root = resolve_drive(&drive_root)?;
         let path = sh.vault_path();
-        let (session, code) = vaultkey_core::create_vault(vaultkey_core::CreateOptions {
+        let (session, code) = duoverrou_core::create_vault(duoverrou_core::CreateOptions {
             path: &path,
             passphrase: &passphrase,
             master_usb_root: &root,
@@ -493,7 +493,7 @@ pub fn security_report(state: State<'_, Shared>) -> R<SecurityOverview> {
         let devs = s.devices();
         let active = |r: Role| devs.iter().any(|d| d.role == r && d.status == SlotStatus::Active);
         let active_usb = devs.iter().filter(|d| d.status == SlotStatus::Active && d.role.is_usb()).count();
-        let now = vaultkey_core::vault::now();
+        let now = duoverrou_core::vault::now();
         let rec_age = now.saturating_sub(info.recovery_code_created_at) / 86_400;
         let mut w = Vec::new();
         if info.unlocked_with == "recovery_code" {
@@ -567,14 +567,14 @@ pub async fn restore_backup(state: State<'_, Shared>, drive_root: String) -> R<(
     let sh = state.inner().clone();
     blocking(move || {
         let root = resolve_drive(&drive_root)?;
-        let dir = root.join("VAULTKEY");
+        let dir = root.join("DUOVERROU");
         let backup = std::fs::read_dir(&dir)
-            .map_err(|_| "No VAULTKEY backup on this drive.".to_string())?
+            .map_err(|_| "No DuoVerrou backup on this drive.".to_string())?
             .flatten()
             .map(|e| e.path())
-            .find(|p| p.extension().is_some_and(|x| x == "vkbackup"))
-            .ok_or("No VAULTKEY backup on this drive.")?;
-        vaultkey_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
+            .find(|p| p.extension().is_some_and(|x| x == "dvbackup"))
+            .ok_or("No DuoVerrou backup on this drive.")?;
+        duoverrou_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
         Ok(())
     })
     .await
@@ -741,7 +741,7 @@ pub async fn add_backup_folder(state: State<'_, Shared>, path: String) -> R<Sett
             return Err("That folder doesn't exist.".into());
         }
         if dir.starts_with(&sh.data_dir) {
-            return Err("Choose a folder outside VAULTKEY's own data folder.".into());
+            return Err("Choose a folder outside DuoVerrou's own data folder.".into());
         }
         let dir = dir.to_string_lossy().to_string();
         let mut g = sh.lock_inner();
@@ -775,7 +775,7 @@ pub fn remove_backup_folder(state: State<'_, Shared>, path: String) -> R<Setting
 }
 
 /// Restore on a clean PC from a backup folder (e.g. OneDrive). Picks the most
-/// recent VAULTKEY backup in that folder.
+/// recent DuoVerrou backup in that folder.
 #[tauri::command]
 pub async fn restore_from_folder(state: State<'_, Shared>, path: String) -> R<()> {
     let sh = state.inner().clone();
@@ -784,10 +784,10 @@ pub async fn restore_from_folder(state: State<'_, Shared>, path: String) -> R<()
             .map_err(|_| "That folder can't be opened.".to_string())?
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "vkbackup"))
+            .filter(|p| p.extension().is_some_and(|x| x == "dvbackup"))
             .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-            .ok_or("No VAULTKEY backup was found in that folder.")?;
-        vaultkey_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
+            .ok_or("No DuoVerrou backup was found in that folder.")?;
+        duoverrou_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
         Ok(())
     })
     .await

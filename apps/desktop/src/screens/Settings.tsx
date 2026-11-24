@@ -32,13 +32,13 @@ export function SettingsScreen() {
           <h3>Automatic locking</h3>
           <div className="list">
             <div className="list-row"><div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>Lock when the USB key is removed</div><div className="small muted">Always on. Checked 4 times per second.</div></div><span className="tag live">Always</span></div>
-            <div className="list-row"><div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>Lock after inactivity</div><div className="small muted">No mouse or keyboard activity in VAULTKEY.</div></div>
+            <div className="list-row"><div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>Lock after inactivity</div><div className="small muted">No mouse or keyboard activity in DuoVerrou.</div></div>
               <select className="select" style={{ width: 130 }} value={s.inactivity_minutes} onChange={(e) => save({ ...s, inactivity_minutes: +e.target.value })}>
                 {[1, 2, 5, 10, 15, 30, 60, 0].map((m) => <option key={m} value={m}>{m === 0 ? "Never" : `${m} min`}</option>)}
               </select></div>
             <div className="list-row"><div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>Lock when Windows is locked</div><div className="small muted">Win + L, screen saver lock, user switch.</div></div><Switch checked={s.lock_on_os_lock} onChange={(v) => save({ ...s, lock_on_os_lock: v })} /></div>
             <div className="list-row"><div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>Lock when the computer sleeps</div><div className="small muted">Sleep or hibernation.</div></div><Switch checked={s.lock_on_sleep} onChange={(v) => save({ ...s, lock_on_sleep: v })} /></div>
-            <div className="list-row"><div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>Lock when VAULTKEY closes</div></div><span className="tag live">Always</span></div>
+            <div className="list-row"><div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>Lock when DuoVerrou closes</div></div><span className="tag live">Always</span></div>
           </div>
         </div>
         <div className="card">

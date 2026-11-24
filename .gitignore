@@ -1,4 +1,4 @@
 target/
-*.vkdb
-*.vkkey
-*.vkbackup
+*.dvdb
+*.dvkey
+*.dvbackup

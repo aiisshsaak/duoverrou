@@ -89,7 +89,7 @@ function Shell({ page, setPage, onLock }: { page: Page; setPage: (p: Page) => vo
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand"><Logo /><div><div className="brand-name">VAULTKEY</div><div className="brand-sub">Personal identity vault</div></div></div>
+        <div className="brand"><Logo /><div><div className="brand-name">DuoVerrou</div><div className="brand-sub">Personal identity vault</div></div></div>
         {NAV.map((n) => (
           <button key={n.id} className={`nav-item ${page === n.id ? "active" : ""}`} onClick={() => setPage(n.id)}>
             <Icon name={n.icon} />{n.label}{n.m !== "live" && <MaturityTag m={n.m} />}

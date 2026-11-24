@@ -1,4 +1,4 @@
-# VAULTKEY — Cryptographic Specification (format v1)
+# DuoVerrou — Cryptographic Specification (format v1)
 
 No primitive in this document is custom. Everything is composed from reviewed standards via maintained RustCrypto / `hpke` crates (see `DEPENDENCY_INVENTORY.md`).
 
@@ -24,9 +24,9 @@ No primitive in this document is custom. Everything is composed from reviewed st
             |                                                    |
             +------------- HPKE PSK mode -------------------------+
                            psk     = K_pw
-                           psk_id  = "VAULTKEY/v1/passphrase"
+                           psk_id  = "DUOVERROU/v1/passphrase"
                            sk_R    = sk_usb   (pk_usb stored in slot)
-                           info    = "VAULTKEY/v1/slot" || vault_id || slot_id || role
+                           info    = "DUOVERROU/v1/slot" || vault_id || slot_id || role
                            aad     = canonical slot descriptor (§5.2)
                                      |
                      HPKE-sealed VEK (one envelope per slot)
@@ -34,7 +34,7 @@ No primitive in this document is custom. Everything is composed from reviewed st
                          VEK  (32 random bytes, never stored in clear)
                                      |
             +------------------------+-------------------------+
-     HKDF(VEK, "VAULTKEY/v1/record-key")        HKDF(VEK, "VAULTKEY/v1/header-mac")
+     HKDF(VEK, "DUOVERROU/v1/record-key")        HKDF(VEK, "DUOVERROU/v1/header-mac")
             |                                                  |
      K_rec: XChaCha20-Poly1305 per record             K_mac: HMAC-SHA256 over header
 ```
@@ -58,7 +58,7 @@ HPKE PSK mode assumes a high-entropy PSK. Here `K_pw` derives from a human passp
 - **Creation policy** (`KdfPolicy::production`): `p = 4`, `m = 512 MiB` (fallback 256 MiB on low-RAM machines, floor 64 MiB = RFC 9106 second recommended option), `t` calibrated at vault creation so that one derivation takes ≥ 1.0 s on the creating machine, `3 ≤ t ≤ 32`.
 - **Unlock ceiling** (DoS guard against a malicious header): `m ≤ 4 GiB`, `t ≤ 64`, `p ≤ 16`.
 - Salt: 16 random bytes per vault; regenerated on every passphrase change.
-- Benchmark results for the reference machine are recorded in `docs/SECURITY_DECISION_LOG.md` (D-004) and reproducible with `vaultkey bench-kdf`.
+- Benchmark results for the reference machine are recorded in `docs/SECURITY_DECISION_LOG.md` (D-004) and reproducible with `duoverrou bench-kdf`.
 - Tests use `KdfPolicy::insecure_for_tests()` (m = 64 KiB, t = 1). The production code path refuses to *create* a vault below the production floor.
 
 ## 4. Formats
@@ -70,7 +70,7 @@ HPKE PSK mode assumes a high-entropy PSK. Here `K_pw` derives from a human passp
 
 ```json
 {
-  "format": "VAULTKEY-VAULT",
+  "format": "DUOVERROU-VAULT",
   "version": 1,
   "vault_id": "hex16",
   "generation": 7,
@@ -88,17 +88,17 @@ Revoked slots keep `slot_id`, `role`, `status` only; `pk/enc/ct` are erased.
 ### 4.3 Canonical encodings
 `len(x)` = big-endian u32 byte length. `||` = concatenation.
 
-- **Slot descriptor (HPKE AAD)**: `"VAULTKEY/v1/slot-aad" || vault_id || slot_id || role_byte || pk || kdf_canon` (kdf_canon included only for passphrase slots).
+- **Slot descriptor (HPKE AAD)**: `"DUOVERROU/v1/slot-aad" || vault_id || slot_id || role_byte || pk || kdf_canon` (kdf_canon included only for passphrase slots).
 - **kdf_canon**: `"argon2id" || u32(v) || u32(m_kib) || u32(t) || u32(p) || salt`.
-- **Header MAC input**: `"VAULTKEY/v1/header" || u32(version) || vault_id || u64(generation) || kdf_canon || u32(n_slots) || for each slot: slot_id || role_byte || status_byte || len(pk)||pk || len(enc)||enc || len(ct)||ct`.
+- **Header MAC input**: `"DUOVERROU/v1/header" || u32(version) || vault_id || u64(generation) || kdf_canon || u32(n_slots) || for each slot: slot_id || role_byte || status_byte || len(pk)||pk || len(enc)||enc || len(ct)||ct`.
 
 role bytes: master=1, backup=2, recovery_usb=3, recovery_code=4. status: active=1, revoked=2.
 
 ### 4.4 Records
 
 `records(id BLOB PRIMARY KEY, nonce BLOB(24), ct BLOB)`.
-`ct = XChaCha20-Poly1305(K_rec, nonce, plaintext, aad = "VAULTKEY/v1/record" || vault_id || record_id)`.
-Plaintext = UTF-8 JSON of the entry. Record id `00…00` (16 zero bytes) is reserved for the **system record**: device registry (labels, enrolment/last-use/revocation dates), recovery-code creation date, and the passphrase check value `HKDF(K_pw, "VAULTKEY/v1/passphrase-check")` used to verify the passphrase before any re-sealing (decision D-009). Swapping ciphertexts between rows or between vaults fails authentication.
+`ct = XChaCha20-Poly1305(K_rec, nonce, plaintext, aad = "DUOVERROU/v1/record" || vault_id || record_id)`.
+Plaintext = UTF-8 JSON of the entry. Record id `00…00` (16 zero bytes) is reserved for the **system record**: device registry (labels, enrolment/last-use/revocation dates), recovery-code creation date, and the passphrase check value `HKDF(K_pw, "DUOVERROU/v1/passphrase-check")` used to verify the passphrase before any re-sealing (decision D-009). Swapping ciphertexts between rows or between vaults fails authentication.
 
 ## 5. Procedures
 

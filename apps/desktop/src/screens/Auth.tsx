@@ -20,7 +20,7 @@ export function DriveOption({ d, selected, onClick, disabled, note }: { d: Drive
       <Icon name="usb" size={22} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 600 }}>{d.label} <span className="muted small">({d.root})</span></div>
-        <div className="small muted">{note ?? ({ active: "VAULTKEY key for this vault found", revoked: "This key has been revoked — it can no longer unlock", invalid: "Key file is corrupted or not enrolled", none: "No key for this vault" } as const)[d.key_status]}</div>
+        <div className="small muted">{note ?? ({ active: "DuoVerrou key for this vault found", revoked: "This key has been revoked — it can no longer unlock", invalid: "Key file is corrupted or not enrolled", none: "No key for this vault" } as const)[d.key_status]}</div>
       </div>
       {d.simulated && <span className="tag proto" title="Development build only">Simulated</span>}
       {selected && <Icon name="check" />}
@@ -43,14 +43,14 @@ export function AuthScreens({ status, lockMsg, onUnlocked, onChanged }: { status
     <div className="center-screen">
       <div className="auth-card wide">
         <Logo size={44} />
-        <h1>Welcome to VAULTKEY</h1>
+        <h1>Welcome to DuoVerrou</h1>
         <p className="lead">One vault for your passwords and digital identity, opened with your master passphrase <b>and</b> an ordinary USB key.</p>
         <div className="concepts">
           <div className="concept"><Icon name="key" /><div className="t">Passphrase</div><div className="d">Something you know. Only you have it — we can't reset it.</div></div>
           <div className="concept"><Icon name="usb" /><div className="t">USB key</div><div className="d">Something you have. Any USB stick works. Removing it locks the vault.</div></div>
           <div className="concept"><Icon name="backup" /><div className="t">Recovery</div><div className="d">A paper code and spare USB keys protect you if something is lost.</div></div>
         </div>
-        {status.dev_simulated_usb && <div className="banner proto" style={{ marginBottom: 14 }}><Icon name="info" /><div className="b-text">Development build: simulated USB drives are enabled (VAULTKEY_DEV_SIMULATED_USB). Release builds only see real removable drives.</div></div>}
+        {status.dev_simulated_usb && <div className="banner proto" style={{ marginBottom: 14 }}><Icon name="info" /><div className="b-text">Development build: simulated USB drives are enabled (DUOVERROU_DEV_SIMULATED_USB). Release builds only see real removable drives.</div></div>}
         <div className="row">
           <button className="btn primary lg" onClick={() => setMode("create")}>Create my vault<Icon name="arrow" size={16} /></button>
           <button className="btn lg" onClick={() => setMode("restore")}>Restore from recovery USB</button>
@@ -89,7 +89,7 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
       <div className="auth-card">
         <Logo size={44} />
         <h1>{recovery ? "Recover access" : "Unlock your vault"}</h1>
-        <p className="lead">{recovery ? "Enter the paper recovery code you wrote down when you created the vault." : "Insert one of your VAULTKEY USB keys and enter your master passphrase."}</p>
+        <p className="lead">{recovery ? "Enter the paper recovery code you wrote down when you created the vault." : "Insert one of your DuoVerrou USB keys and enter your master passphrase."}</p>
         {lockMsg && <div className="banner info" style={{ marginBottom: 16 }}><Icon name="lock" /><div className="b-text">{lockMsg}</div></div>}
         {!recovery ? (
           <div className="col" style={{ gap: 14 }}>
@@ -108,7 +108,7 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
           </div>
         ) : (
           <div className="col" style={{ gap: 14 }}>
-            <Field label="Recovery code" hint="Type the 11 boxes from your paper, in order. Spaces, dashes and small letters are fine. You don’t need to type VKR1. A typo is detected before anything happens.">
+            <Field label="Recovery code" hint="Type the 11 boxes from your paper, in order. Spaces, dashes and small letters are fine. You don’t need to type DVR1. A typo is detected before anything happens.">
               <textarea className="textarea mono" rows={3} value={code} autoFocus onChange={(e) => setCode(e.target.value)} />
             </Field>
             {err && <div className="error">{err}</div>}
@@ -158,14 +158,14 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
         <div className="steps">{[0, 1, 2, 3, 4].map((i) => <span key={i} className={i <= step ? "on" : ""} />)}</div>
         {step === 0 && <>
           <h1>Choose your master USB key</h1>
-          <p className="lead">Any ordinary USB stick works. VAULTKEY writes one small key file to a <span className="mono">VAULTKEY</span> folder; your other files are not touched.</p>
+          <p className="lead">Any ordinary USB stick works. DuoVerrou writes one small key file to a <span className="mono">DUOVERROU</span> folder; your other files are not touched.</p>
           <div className="col">
             {usable.length === 0 && <NoDrives text="Insert the USB stick you will use every day." />}
             {usable.map((d) => <DriveOption key={d.root} d={d} selected={root === d.root} onClick={() => setRoot(d.root)} note="Ready to become your master key" />)}
           </div>
           <div style={{ height: 14 }} />
           <Field label="Name for this key" hint="Only stored encrypted inside your vault."><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
-          <div className="banner" style={{ marginTop: 14 }}><Icon name="info" /><div className="b-text">A USB key file can be copied like any file. That is why VAULTKEY always requires your passphrase as well — and why you can revoke a key at any time.</div></div>
+          <div className="banner" style={{ marginTop: 14 }}><Icon name="info" /><div className="b-text">A USB key file can be copied like any file. That is why DuoVerrou always requires your passphrase as well — and why you can revoke a key at any time.</div></div>
           <div className="modal-foot"><button className="btn ghost" onClick={onBack}>Back</button><button className="btn primary" disabled={!usable.some((d) => d.root === root)} onClick={() => setStep(1)}>Continue</button></div>
         </>}
         {step === 1 && <>
@@ -177,13 +177,13 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
             <Field label="Repeat passphrase"><PasswordInput value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
             {pw2 && pw !== pw2 && <div className="error">The passphrases don't match.</div>}
             {pw && [...pw].length < 12 && <div className="small muted">At least 12 characters.</div>}
-            <label className="check"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>I understand that if I lose my passphrase <b>and</b> my recovery code, nobody — not even VAULTKEY's developers — can recover my data.</span></label>
+            <label className="check"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>I understand that if I lose my passphrase <b>and</b> my recovery code, nobody — not even DuoVerrou's developers — can recover my data.</span></label>
           </div>
           <div className="modal-foot"><button className="btn ghost" onClick={() => setStep(0)}>Back</button><button className="btn primary" disabled={!pwOk || !ack} onClick={() => setStep(2)}>Continue</button></div>
         </>}
         {step === 2 && <>
           <h1>Ready to create your vault</h1>
-          <p className="lead">VAULTKEY will now lock your vault with your passphrase and this USB key, and give you a paper recovery code.</p>
+          <p className="lead">DuoVerrou will now lock your vault with your passphrase and this USB key, and give you a paper recovery code.</p>
           <div className="card"><div className="kv">
             <div className="k">USB key</div><div className="v">“{label}” on {drives.find((d) => d.root === root)?.label}</div>
             <div className="k">Passphrase</div><div className="v">Set ✓</div>
@@ -228,7 +228,7 @@ function Restore({ onBack, onRestored }: { onBack: () => void; onRestored: () =>
     try { await fn(); onRestored(); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
   const fromFolder = async () => {
-    const dir = await pickFolder("Choose the folder that holds your VAULTKEY backup (e.g. OneDrive)");
+    const dir = await pickFolder("Choose the folder that holds your DuoVerrou backup (e.g. OneDrive)");
     if (dir) go(() => api.restoreFromFolder(dir));
   };
   return (
@@ -240,12 +240,12 @@ function Restore({ onBack, onRestored }: { onBack: () => void; onRestored: () =>
         <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>From a USB stick</h3>
         <div className="col">
           {withBackup.length === 0 && <NoDrives text="Insert the USB stick that holds your backup." />}
-          {withBackup.map((d) => <DriveOption key={d.root} d={d} selected={root === d.root} onClick={() => setRoot(d.root)} note="Encrypted VAULTKEY backup found" />)}
+          {withBackup.map((d) => <DriveOption key={d.root} d={d} selected={root === d.root} onClick={() => setRoot(d.root)} note="Encrypted DuoVerrou backup found" />)}
         </div>
         <button className="btn primary block" style={{ marginTop: 10 }} disabled={!root || busy} onClick={() => go(() => api.restoreBackup(root))}>{busy ? <><Spinner /> Restoring…</> : "Restore from this USB stick"}</button>
         <div className="divider" />
         <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>From a cloud folder</h3>
-        <p className="small muted" style={{ marginTop: 0 }}>Sign in to OneDrive, Google Drive, Dropbox… on this PC first and let it finish downloading. Then pick the folder where VAULTKEY saved your backup.</p>
+        <p className="small muted" style={{ marginTop: 0 }}>Sign in to OneDrive, Google Drive, Dropbox… on this PC first and let it finish downloading. Then pick the folder where DuoVerrou saved your backup.</p>
         <button className="btn block" disabled={busy} onClick={fromFolder}><Icon name="backup" size={16} />Choose a folder…</button>
         {err && <p className="error">{err}</p>}
         <div className="modal-foot"><button className="btn ghost" onClick={onBack}>Back</button></div>

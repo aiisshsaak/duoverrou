@@ -1,7 +1,0 @@
-[package]
-name = "vaultkey-cli"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-vaultkey-core = { version = "0.1.0", path = "../vaultkey-core" }

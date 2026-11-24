@@ -82,7 +82,7 @@ fn scan_dir(root: &Path, ext: &str) -> Vec<String> {
         .collect()
 }
 
-/// Describe a drive root: which VAULTKEY key files and backups it holds.
+/// Describe a drive root: which DuoVerrou key files and backups it holds.
 pub fn describe_drive(root: PathBuf, label: String) -> RemovableDrive {
     RemovableDrive {
         key_files: scan_dir(&root, KEY_EXT),

@@ -1,4 +1,4 @@
-# VAULTKEY — Product Requirements
+# DuoVerrou — Product Requirements
 
 > ONE IDENTITY. ONE VAULT. MULTIPLE PHYSICAL USB KEYS. NO PASSWORD CHAOS.
 

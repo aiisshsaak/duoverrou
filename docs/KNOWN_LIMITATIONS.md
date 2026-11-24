@@ -1,6 +1,6 @@
-# VAULTKEY — Known Limitations
+# DuoVerrou — Known Limitations
 
-Stated plainly so that nobody relies on a protection VAULTKEY does not provide.
+Stated plainly so that nobody relies on a protection DuoVerrou does not provide.
 
 ## Cryptographic / hardware
 
@@ -16,7 +16,7 @@ Stated plainly so that nobody relies on a protection VAULTKEY does not provide.
 
 ## Endpoint
 
-6. **Malware on the computer defeats VAULTKEY** while it is in use: keyloggers capture the passphrase, same-user malware can read process memory and copy the key file when inserted.
+6. **Malware on the computer defeats DuoVerrou** while it is in use: keyloggers capture the passphrase, same-user malware can read process memory and copy the key file when inserted.
 7. **Memory hygiene is best effort.** Keys use `zeroize`, but the OS may copy memory to swap, hibernation files or crash dumps; the WebView process holds revealed values while displayed. `VirtualLock` and crash-dump suppression are planned.
 8. **Screens are not private.** Revealed passwords can be captured by screenshots, screen sharing or recording software.
 9. **Windows lock detection** uses the input-desktop probe; the UAC secure desktop also triggers a lock (deliberately conservative).

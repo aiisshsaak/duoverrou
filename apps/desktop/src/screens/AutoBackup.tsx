@@ -51,7 +51,7 @@ export function AutoBackupCard() {
         <span className="spacer" />
         <button className="btn sm" onClick={syncNow} disabled={busy}>{busy ? <Spinner /> : <Icon name="refresh" size={15} />}Back up now</button>
       </div>
-      <p className="card-sub" style={{ marginTop: 6 }}>Your vault on this PC is the main copy. VAULTKEY keeps encrypted copies up to date automatically while the vault is unlocked.</p>
+      <p className="card-sub" style={{ marginTop: 6 }}>Your vault on this PC is the main copy. DuoVerrou keeps encrypted copies up to date automatically while the vault is unlocked.</p>
 
       <div className="grid g2" style={{ marginBottom: 14 }}>
         <button type="button" className={`drive-option ${!s.cloud_backup ? "selected" : ""}`} onClick={() => save({ cloud_backup: false })}>
@@ -86,12 +86,12 @@ export function AutoBackupCard() {
       {s.cloud_backup && <>
         <div className="divider" />
         <h3 style={{ fontSize: 13 }}>Cloud folders <span className="muted small">({s.backup_folders.length} of 5)</span></h3>
-        <p className="small muted" style={{ marginTop: -6 }}>Pick a folder that your cloud app (OneDrive, Google Drive, Dropbox, MEGA, Proton Drive…) keeps in sync. VAULTKEY writes one encrypted file there; your cloud app uploads it.</p>
+        <p className="small muted" style={{ marginTop: -6 }}>Pick a folder that your cloud app (OneDrive, Google Drive, Dropbox, MEGA, Proton Drive…) keeps in sync. DuoVerrou writes one encrypted file there; your cloud app uploads it.</p>
         {folders.map((t) => <TargetRow key={t.path} t={t} onRemove={async () => { await api.removeBackupFolder(t.path); load(); }} />)}
         {s.backup_folders.length < 5 && (
           <div className="row" style={{ flexWrap: "wrap", marginTop: 8 }}>
             {unusedSuggestions.map((c) => <button key={c.path} className="btn sm" onClick={() => addFolder(c.path)}><Icon name="plus" size={14} />Use {c.name}</button>)}
-            <button className="btn sm" onClick={async () => addFolder(await pickFolder("Choose a cloud-synced folder for VAULTKEY backups"))}><Icon name="plus" size={14} />Choose another folder…</button>
+            <button className="btn sm" onClick={async () => addFolder(await pickFolder("Choose a cloud-synced folder for DuoVerrou backups"))}><Icon name="plus" size={14} />Choose another folder…</button>
           </div>
         )}
         <div className="banner info" style={{ marginTop: 12 }}><Icon name="info" /><div className="b-text">The cloud company only ever receives scrambled data. Without one of your USB keys plus your passphrase, or your paper recovery code, the file is useless. Keep the recovery code offline.</div></div>

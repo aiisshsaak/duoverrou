@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vaultkey-core", "crates/vaultkey-cli", "apps/desktop/src-tauri"]
+members = ["crates/duoverrou-core", "crates/duoverrou-cli", "apps/desktop/src-tauri"]
 
 [profile.release]
 panic = "abort"

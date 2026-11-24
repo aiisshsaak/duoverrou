@@ -35,7 +35,7 @@ export function EmailScreen() {
         </div>
       </div>
 
-      <ProtoBanner>Inbox connections (OAuth) and alias management are not connected yet. VAULTKEY will never ask for your email password: Gmail and Outlook will be linked through their official OAuth sign-in, with tokens stored encrypted in your vault (Phase 4).</ProtoBanner>
+      <ProtoBanner>Inbox connections (OAuth) and alias management are not connected yet. DuoVerrou will never ask for your email password: Gmail and Outlook will be linked through their official OAuth sign-in, with tokens stored encrypted in your vault (Phase 4).</ProtoBanner>
 
       <div className="grid g2">
         <div className="card">
@@ -59,7 +59,7 @@ export function EmailScreen() {
             <thead><tr><th>Alias</th><th>Used by</th><th>Status</th></tr></thead>
             <tbody>{SYNTHETIC_ALIASES.map((a) => <tr key={a.alias}><td className="mono">{a.alias}</td><td>{a.site}</td><td>{a.enabled ? <span className="tag live">Forwarding</span> : <span className="tag neutral">Disabled</span>}</td></tr>)}</tbody>
           </table>
-          <p className="small muted" style={{ marginBottom: 0 }}>Aliases require a real alias provider (e.g. SimpleLogin, addy.io, Fastmail masked email). VAULTKEY will integrate their documented APIs; it cannot create aliases on its own.</p>
+          <p className="small muted" style={{ marginBottom: 0 }}>Aliases require a real alias provider (e.g. SimpleLogin, addy.io, Fastmail masked email). DuoVerrou will integrate their documented APIs; it cannot create aliases on its own.</p>
           <button className="btn" disabled style={{ marginTop: 10 }} title="Phase 4">Create alias</button>
         </div>
       </div>
