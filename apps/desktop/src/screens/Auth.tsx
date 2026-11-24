@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errText, type AppStatus, type Drive } from "../api";
-import { Field, Icon, Logo, RecoveryCodeView, Spinner, StrengthMeter, PasswordInput } from "../components/ui";
+import { Field, Icon, Logo, RecoveryCodeCheck, RecoveryCodeView, Spinner, StrengthMeter, PasswordInput } from "../components/ui";
 
 function useDrives(intervalMs = 1200) {
   const [drives, setDrives] = useState<Drive[]>([]);
@@ -108,7 +108,7 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
           </div>
         ) : (
           <div className="col" style={{ gap: 14 }}>
-            <Field label="Recovery code" hint="Format VKR1-XXXXX-… Dashes, spaces and letter case are ignored. A typo is detected before unlocking.">
+            <Field label="Recovery code" hint="Type the 11 boxes from your paper, in order. Spaces, dashes and small letters are fine. You don’t need to type VKR1. A typo is detected before anything happens.">
               <textarea className="textarea mono" rows={3} value={code} autoFocus onChange={(e) => setCode(e.target.value)} />
             </Field>
             {err && <div className="error">{err}</div>}
@@ -135,13 +135,11 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [code, setCode] = useState("");
-  const [confirmFirst, setConfirmFirst] = useState("");
-  const [confirmLast, setConfirmLast] = useState("");
+  const [wroteDown, setWroteDown] = useState(false);
+  const [checkOk, setCheckOk] = useState(false);
 
   useEffect(() => { api.strength(pw).then(setBits).catch(() => {}); }, [pw]);
   const usable = drives.filter((d) => !d.has_key);
-  const groups = code.split("-");
-  const codeOk = code && confirmFirst.trim().toUpperCase() === groups[1] && confirmLast.trim().toUpperCase() === groups[groups.length - 1];
   const pwOk = [...pw].length >= 12 && pw === pw2 && bits >= 50;
 
   const create = async () => {
@@ -157,7 +155,7 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
   return (
     <div className="center-screen">
       <div className="auth-card wide">
-        <div className="steps">{[0, 1, 2, 3].map((i) => <span key={i} className={i <= step ? "on" : ""} />)}</div>
+        <div className="steps">{[0, 1, 2, 3, 4].map((i) => <span key={i} className={i <= step ? "on" : ""} />)}</div>
         {step === 0 && <>
           <h1>Choose your master USB key</h1>
           <p className="lead">Any ordinary USB stick works. VAULTKEY writes one small key file to a <span className="mono">VAULTKEY</span> folder; your other files are not touched.</p>
@@ -185,24 +183,32 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
         </>}
         {step === 2 && <>
           <h1>Ready to create your vault</h1>
-          <p className="lead">VAULTKEY will generate a random 256-bit vault key, protect it with your passphrase and the USB key, and create your paper recovery code.</p>
+          <p className="lead">VAULTKEY will now lock your vault with your passphrase and this USB key, and give you a paper recovery code.</p>
           <div className="card"><div className="kv">
-            <div className="k">Master USB</div><div className="v">{drives.find((d) => d.root === root)?.label} ({root}) — “{label}”</div>
-            <div className="k">Key derivation</div><div className="v">Argon2id, 512 MiB, calibrated to ≥ 1 s on this PC</div>
-            <div className="k">Encryption</div><div className="v">XChaCha20-Poly1305 per record · HPKE (RFC 9180) key slots</div>
+            <div className="k">USB key</div><div className="v">“{label}” on {drives.find((d) => d.root === root)?.label}</div>
+            <div className="k">Passphrase</div><div className="v">Set ✓</div>
+            <div className="k">Takes about</div><div className="v">A few seconds</div>
           </div></div>
+          <p className="small muted" style={{ marginBottom: 0 }}>Technical details: Argon2id key derivation (512 MiB, ≥ 1 s), XChaCha20-Poly1305 encryption, HPKE (RFC 9180) key slots.</p>
           {err && <p className="error">{err}</p>}
           <div className="modal-foot"><button className="btn ghost" disabled={busy} onClick={() => setStep(1)}>Back</button><button className="btn primary" disabled={busy} onClick={create}>{busy ? <><Spinner /> Creating vault…</> : "Create vault"}</button></div>
         </>}
         {step === 3 && <>
-          <h1>Your recovery code</h1>
-          <p className="lead">This code unlocks your vault if you forget your passphrase or lose every USB key.</p>
+          <h1>Write down your recovery code</h1>
+          <p className="lead">If you ever forget your passphrase or lose all your USB keys, this code is the only way back in. Copy it onto paper, or print it.</p>
           <RecoveryCodeView code={code} />
-          <div className="grid g2" style={{ marginTop: 16 }}>
-            <Field label={`Type the first group (after VKR1)`}><input className="input mono" value={confirmFirst} onChange={(e) => setConfirmFirst(e.target.value)} /></Field>
-            <Field label="Type the last group"><input className="input mono" value={confirmLast} onChange={(e) => setConfirmLast(e.target.value)} /></Field>
+          <label className="check" style={{ marginTop: 16 }}><input type="checkbox" checked={wroteDown} onChange={(e) => setWroteDown(e.target.checked)} /><span>I have written down or printed my recovery code.</span></label>
+          <div className="modal-foot"><button className="btn primary" disabled={!wroteDown} onClick={() => { setCheckOk(false); setStep(4); }}>Next</button></div>
+        </>}
+        {step === 4 && <>
+          <h1>Check your copy</h1>
+          <p className="lead">Look at <b>your paper</b> and type the two boxes below. This makes sure your copy is correct.</p>
+          <RecoveryCodeCheck code={code} onValidChange={setCheckOk} />
+          <p className="small muted">Capital or small letters both work.</p>
+          <div className="modal-foot">
+            <button className="btn ghost" onClick={() => { setWroteDown(false); setStep(3); }}>Show the code again</button>
+            <button className="btn primary" disabled={!checkOk} onClick={() => { setCode(""); onDone(); }}>Open my vault</button>
           </div>
-          <div className="modal-foot"><button className="btn primary" disabled={!codeOk} onClick={() => { setCode(""); onDone(); }}>I've written it down — open my vault</button></div>
         </>}
       </div>
     </div>

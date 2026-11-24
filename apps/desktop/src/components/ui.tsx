@@ -152,14 +152,68 @@ export function PassphraseDialog({ title, sub, confirmLabel = "Confirm", danger,
 }
 
 // ------------------------------------------------------------------ recovery code display
+/** "VKR1-ABCDE-FGHIJ-…" → ["ABCDE", "FGHIJ", …] (the VKR1 prefix is not a box). */
+export function codeGroups(code: string): string[] {
+  return code.split("-").slice(1);
+}
+
+/** Forgiving comparison for hand-copied text: case, spaces and look-alikes. */
+export function normalizeCodeInput(s: string): string {
+  return s.toUpperCase().replace(/[\s-]/g, "").replace(/0/g, "O").replace(/1/g, "I").replace(/8/g, "B");
+}
+
 export function RecoveryCodeView({ code }: { code: string }) {
+  const groups = codeGroups(code);
   return (
-    <div className="col">
-      <div className="code-box">{code}</div>
+    <div className="col" style={{ gap: 14 }}>
+      <div className="code-grid" aria-label="Recovery code">
+        {groups.map((g, i) => (
+          <div key={i} className="code-cell"><span className="n">{i + 1}</span><span className="g">{g}</span></div>
+        ))}
+      </div>
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+        <span className="small muted">Copy the 11 boxes in order. Letters and the digits 2–7 only — no zeros or ones.</span>
+        <button type="button" className="btn" onClick={() => window.print()}><Icon name="backup" size={16} />Print</button>
+      </div>
       <div className="banner bad">
         <Icon name="warn" />
-        <div className="b-text">Write this code on paper and keep it somewhere safe, <b>away from your USB keys</b>. It is shown only once. Anyone holding it can open your vault. Do not photograph it, store it in the cloud or save it on this computer.</div>
+        <div className="b-text">Keep this paper somewhere safe, <b>not with your USB keys</b>. Anyone who has it can open your vault. Don't photograph it or save it on a computer or in the cloud. It is shown only now.</div>
       </div>
+      {/* Only visible when printing */}
+      <div className="print-sheet">
+        <h1>VAULTKEY — Recovery code</h1>
+        <p>Printed {new Date().toLocaleDateString()}</p>
+        <div className="print-grid">{groups.map((g, i) => <div key={i}><small>{i + 1}</small> {g}</div>)}</div>
+        <p>Use this code if you forget your master passphrase or lose all your USB keys:<br />open VAULTKEY → “Forgot passphrase or lost all USB keys?” → type the 11 boxes in order.</p>
+        <p><b>Keep this sheet in a safe place, away from your USB keys. Anyone holding it can open your vault.</b></p>
+      </div>
+    </div>
+  );
+}
+
+/** Asks for two randomly chosen boxes from the user's paper copy. */
+export function RecoveryCodeCheck({ code, onValidChange }: { code: string; onValidChange: (ok: boolean) => void }) {
+  const groups = codeGroups(code);
+  const [picks] = useState(() => {
+    const a = Math.floor(Math.random() * groups.length);
+    let b = Math.floor(Math.random() * (groups.length - 1));
+    if (b >= a) b += 1;
+    return [Math.min(a, b), Math.max(a, b)];
+  });
+  const [vals, setVals] = useState(["", ""]);
+  const ok = picks.map((p, i) => normalizeCodeInput(vals[i]) === groups[p]);
+  useEffect(() => { onValidChange(ok[0] && ok[1]); }, [ok[0], ok[1]]); // eslint-disable-line
+  return (
+    <div className="grid g2">
+      {picks.map((p, i) => (
+        <Field key={p} label={`Box ${p + 1}`}>
+          <div className="pw-wrap">
+            <input className={`input mono code-input ${ok[i] ? "ok" : ""}`} maxLength={7} autoFocus={i === 0} placeholder="5 characters"
+              value={vals[i]} onChange={(e) => setVals((v) => v.map((x, j) => (j === i ? e.target.value : x)))} spellCheck={false} autoComplete="off" />
+            {ok[i] && <span className="pw-eye" style={{ color: "var(--ok)" }}><Icon name="check" size={18} /></span>}
+          </div>
+        </Field>
+      ))}
     </div>
   );
 }

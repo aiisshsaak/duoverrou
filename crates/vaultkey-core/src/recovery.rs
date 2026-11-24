@@ -41,7 +41,10 @@ impl RecoveryCode {
         out
     }
 
-    /// Parse user input: case-insensitive, ignores spaces and dashes.
+    /// Parse hand-typed input. Forgiving for non-technical users: ignores
+    /// case, spaces and dashes; the `VKR1` prefix is optional; the digits
+    /// 0/1/8 (absent from the Base32 alphabet) are read as O/I/B. The
+    /// checksum still rejects any real typo before an unlock is attempted.
     pub fn parse(input: &str) -> Result<Self> {
         let mut cleaned = Zeroizing::new(String::new());
         for c in input.chars() {
@@ -50,7 +53,17 @@ impl RecoveryCode {
             }
             cleaned.push(c.to_ascii_uppercase());
         }
-        let body = cleaned.strip_prefix(PREFIX).ok_or(VaultError::InvalidRecoveryCode)?;
+        let rest = cleaned.strip_prefix(PREFIX).unwrap_or(&cleaned);
+        let body: Zeroizing<String> = Zeroizing::new(
+            rest.chars()
+                .map(|c| match c {
+                    '0' => 'O',
+                    '1' => 'I',
+                    '8' => 'B',
+                    other => other,
+                })
+                .collect(),
+        );
         let raw = Zeroizing::new(
             BASE32_NOPAD.decode(body.as_bytes()).map_err(|_| VaultError::InvalidRecoveryCode)?,
         );

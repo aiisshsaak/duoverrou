@@ -166,6 +166,22 @@ fn recovery_code_roundtrip_and_typo_detection() {
     assert!(RecoveryCode::parse(&typo).is_err());
 }
 
+#[test]
+fn recovery_code_input_is_forgiving() {
+    let c = RecoveryCode::generate();
+    let shown = c.display();
+    let body = shown.strip_prefix("VKR1-").unwrap();
+    // Without prefix, lowercase, spaces instead of dashes.
+    let p = RecoveryCode::parse(&body.to_lowercase().replace('-', " ")).unwrap();
+    assert_eq!(p.key.as_ref(), c.key.as_ref());
+    // Look-alike digits typed instead of letters.
+    let lookalike = body.replace('O', "0").replace('I', "1").replace('B', "8");
+    let p = RecoveryCode::parse(&lookalike).unwrap();
+    assert_eq!(p.key.as_ref(), c.key.as_ref());
+    // Missing a group is rejected.
+    assert!(RecoveryCode::parse(&body[..body.len() - 6]).is_err());
+}
+
 // ---------------------------------------------------------------- generator
 
 #[test]
