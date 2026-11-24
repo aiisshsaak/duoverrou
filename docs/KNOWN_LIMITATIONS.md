@@ -10,6 +10,10 @@ Stated plainly so that nobody relies on a protection VAULTKEY does not provide.
 4. **Revocation is not retroactive.** A revoked party keeps whatever they could already decrypt (e.g. an old backup).
 5. **Rollback:** an attacker who can replace the vault file can roll it back to an older (still valid) state. Detection via generation pinning on USB keys is planned (M4).
 
+6a. **Cloud folder backups keep history.** OneDrive/Drive/Dropbox retain old versions; an old version can be opened by any USB key that was valid when it was written (plus the passphrase). Revocation does not reach those copies.
+6b. **Backups are one-way from a single primary PC.** Using the same vault on two PCs is not supported; edits on a second PC are not merged.
+6c. **Long-term "store now, decrypt later":** the recovery-code slot uses classical X25519 only. A future quantum computer could open long-retained cloud copies via that slot (USB slots additionally need the Argon2id passphrase). Upgrade to hybrid ML-KEM/X-Wing HPKE is planned before recommending cloud backups for decades-long retention.
+
 ## Endpoint
 
 6. **Malware on the computer defeats VAULTKEY** while it is in use: keyloggers capture the passphrase, same-user malware can read process memory and copy the key file when inserted.

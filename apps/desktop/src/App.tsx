@@ -67,6 +67,13 @@ function Shell({ page, setPage, onLock }: { page: Page; setPage: (p: Page) => vo
     api.devices().then((d) => setCurrent(d.find((x) => x.is_current) ?? null)).catch(() => {});
   }, [page]);
 
+  // Tell the user when a backup was refreshed in the background.
+  const toast = useToast();
+  useEffect(() => {
+    const un = api.onBackupsSynced((n) => toast(n === 1 ? "Encrypted backup updated." : `${n} encrypted backups updated.`, "ok"));
+    return () => { un.then((f) => f()); };
+  }, [toast]);
+
   // Activity heartbeat for the inactivity lock (throttled).
   useEffect(() => {
     const onAct = () => {

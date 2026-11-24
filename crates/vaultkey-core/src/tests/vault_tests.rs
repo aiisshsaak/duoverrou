@@ -326,6 +326,30 @@ fn restore_from_recovery_usb_on_clean_machine() {
 }
 
 #[test]
+fn folder_backup_roundtrip_and_no_plaintext() {
+    // Simulates a cloud sync folder (OneDrive/Dropbox): backup there, PC wiped,
+    // restore from the folder, unlock with a USB key.
+    let env = Env::new();
+    let (mut s, _) = create(&env);
+    let vid = s.vault_id();
+    s.add_entry(sample_entry("SyntheticCloudTitleK2", SECRET)).unwrap();
+    let cloud = env.root.join("cloud");
+    assert!(s.write_backup_to_folder(&cloud).is_err(), "must not create missing folders");
+    std::fs::create_dir_all(&cloud).unwrap();
+    let path = s.write_backup_to_folder(&cloud).unwrap();
+    assert_eq!(path.file_name().unwrap().to_string_lossy(), Session::folder_backup_name(&vid));
+    drop(s);
+    let bytes = std::fs::read(&path).unwrap();
+    for needle in [SECRET, "SyntheticCloudTitleK2", PW] {
+        assert!(!bytes.windows(needle.len()).any(|w| w == needle.as_bytes()));
+    }
+    std::fs::remove_dir_all(env.root.join("pc")).unwrap();
+    let lv = restore_backup(&path, &env.vault).unwrap();
+    let s = lv.unlock_with_usb(&KeyFile::path_for(&env.usb1, &vid), PW).unwrap();
+    assert_eq!(s.list_entries().unwrap()[0].title, "SyntheticCloudTitleK2");
+}
+
+#[test]
 fn restore_backup_then_recovery_code() {
     let env = Env::new();
     let (mut s, code) = create(&env);

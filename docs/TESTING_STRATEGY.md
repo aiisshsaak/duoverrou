@@ -85,3 +85,9 @@ Bugs found and fixed:
 - The checkbox label layout was broken.
 
 Not yet done: real USB hardware, a release build, the Windows lock / sleep triggers (implemented, not exercised), and a clean second PC.
+
+**2026-11-24: automatic backups** (dev build, simulated drives):
+- Enrolling backup stick USB-B wrote its backup within seconds ("Up to date"). The master key showed "Not used for backups" (the default).
+- USB-B was unplugged, the vault changed, and USB-B was plugged back in. The backup refreshed about 1 s later (20 KB → 28 KB, matching the vault).
+- The cloud-folder section appears, and the OneDrive suggestion was detected (not clicked, to keep test data out of the real cloud). The native folder picker opens and cancels cleanly.
+- **Not verified in the GUI:** adding a folder through the picker (the automation cannot type into it). The folder write and restore are covered by `folder_backup_roundtrip_and_no_plaintext`.

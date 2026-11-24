@@ -19,11 +19,29 @@ pub struct Settings {
     pub lock_on_sleep: bool,
     pub reveal_seconds: u32,
     pub reauth_minutes: u32,
+    /// Refresh the encrypted backup on enrolled USB keys when plugged in.
+    pub auto_backup_usb: bool,
+    /// Also keep a backup on the everyday master key (off by default: a
+    /// stolen stick carrying key + backup allows offline passphrase guessing).
+    pub backup_on_master: bool,
+    /// Also back up to the folders below (cloud sync folders).
+    pub cloud_backup: bool,
+    pub backup_folders: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { inactivity_minutes: 5, lock_on_os_lock: true, lock_on_sleep: true, reveal_seconds: 15, reauth_minutes: 5 }
+        Settings {
+            inactivity_minutes: 5,
+            lock_on_os_lock: true,
+            lock_on_sleep: true,
+            reveal_seconds: 15,
+            reauth_minutes: 5,
+            auto_backup_usb: true,
+            backup_on_master: false,
+            cloud_backup: false,
+            backup_folders: Vec::new(),
+        }
     }
 }
 

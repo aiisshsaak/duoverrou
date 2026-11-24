@@ -22,6 +22,7 @@ The setup wizard requires the user to **re-type** at least the first and last gr
 | R4 | Computer lost **and** passphrase forgotten | recovery USB (backup only) + recovery code | Restore `.vkbackup` → unlock with code → new passphrase | `restore_backup_then_recovery_code` |
 | R5 | All USBs lost | recovery code + local vault | Unlock with code → enrol new USBs → revoke all old slots | `recovery_code_unlock_and_passphrase_reset` |
 | R6 | Recovery code exposed | any valid slot | Rotate recovery code (new keypair, old slot revoked, VEK rotated) | `rotate_recovery_code` |
+| R3b | Computer lost/wiped, cloud backup enabled | cloud account + any USB key + passphrase (or recovery code) | On clean PC: sign in to the cloud app, "Restore → From a cloud folder", then unlock | `folder_backup_roundtrip_and_no_plaintext` |
 | R7 | **Everything lost** (all valid USBs or passphrase, **and** recovery code) | — | **No recovery is possible.** | — |
 
 ## 3. R7 — no backdoor
@@ -31,6 +32,8 @@ There is no administrator key, no developer escrow, no server-side reset. Vault 
 > If you lose your passphrase **and** your recovery code, or lose **all** your USB keys **and** your recovery code, nobody — including VAULTKEY's developers — can recover your data.
 
 ## 4. Freshness of backups
+
+Since D-015, backups refresh automatically: enrolled backup/recovery USB keys are updated within seconds of being plugged in while the vault is unlocked, and chosen cloud folders after every change. The master key is only used if the user opts in (D-016). A backup whose header generation is higher than the PC's is never overwritten.
 
 `.vkbackup` is a point-in-time copy. The Backups screen shows its date and generation, and warns when the live vault has a higher generation (newer entries/rotations missing). Restoring an old backup restores old data and old slots: after restore the app immediately prompts to review USB devices.
 

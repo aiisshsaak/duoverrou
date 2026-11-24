@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errText, fmtAgo, fmtDate, type Drive, type VaultInfo } from "../api";
 import { Icon, Modal, PassphraseDialog, RecoveryCodeView, Spinner, useToast } from "../components/ui";
+import { AutoBackupCard } from "./AutoBackup";
 
 export function BackupsScreen() {
   const [drives, setDrives] = useState<Drive[]>([]);
@@ -25,10 +26,12 @@ export function BackupsScreen() {
 
   return (
     <div className="page">
-      <div className="page-head"><div><h1>Backups & Recovery</h1><p>Encrypted backups live on your own USB drives — no cloud required.</p></div></div>
+      <div className="page-head"><div><h1>Backups & Recovery</h1><p>Encrypted copies of your vault on your USB sticks and, if you want, in your cloud storage.</p></div></div>
+
+      <AutoBackupCard />
 
       <div className="card" style={{ marginBottom: 14 }}>
-        <h3>Encrypted backups on connected drives</h3>
+        <h3>Manual backup to any connected drive</h3>
         <p className="card-sub">A backup is a complete copy of the encrypted vault. It can only be opened with an enrolled USB key + passphrase, or the recovery code.</p>
         {drives.length === 0 && <div className="banner info"><Icon name="usb" /><div className="b-text">Insert a USB drive to write or check a backup.</div></div>}
         <table className="t">

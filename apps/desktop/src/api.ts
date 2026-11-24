@@ -2,6 +2,13 @@
 // key material never reaches this layer.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+
+/** Native folder picker. Returns null if the user cancels. */
+export async function pickFolder(title: string): Promise<string | null> {
+  const r = await open({ directory: true, multiple: false, title });
+  return typeof r === "string" ? r : null;
+}
 
 export type Role = "master" | "backup" | "recovery_usb" | "recovery_code";
 export type Classification = "critical" | "high" | "normal" | "low";
@@ -43,7 +50,16 @@ export interface SecurityOverview {
   score: number; active_usb: number; has_backup_usb: boolean; has_recovery_usb: boolean; has_recovery_code: boolean;
   recovery_code_age_days: number; unlocked_with_recovery: boolean; warnings: Warning[];
 }
-export interface Settings { inactivity_minutes: number; lock_on_os_lock: boolean; lock_on_sleep: boolean; reveal_seconds: number; reauth_minutes: number }
+export interface Settings {
+  inactivity_minutes: number; lock_on_os_lock: boolean; lock_on_sleep: boolean; reveal_seconds: number; reauth_minutes: number;
+  auto_backup_usb: boolean; backup_on_master: boolean; cloud_backup: boolean; backup_folders: string[];
+}
+export interface BackupTarget {
+  kind: "usb" | "folder"; label: string; path: string; role: Role | null;
+  state: "up_to_date" | "outdated" | "missing" | "newer_elsewhere" | "unavailable" | "excluded"; modified_at: number | null;
+}
+export interface BackupStatus { settings: Settings; targets: BackupTarget[] }
+export interface CloudSuggestion { name: string; path: string }
 export interface EmailAddress { email: string; provider: string; accounts: [string, string][] }
 
 export const api = {
@@ -78,6 +94,13 @@ export const api = {
   setSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
   loadSamples: () => invoke<number>("load_sample_entries"),
   emails: () => invoke<EmailAddress[]>("email_overview"),
+  backupStatus: () => invoke<BackupStatus>("backup_status"),
+  syncBackups: () => invoke<number>("sync_backups_now"),
+  cloudSuggestions: () => invoke<CloudSuggestion[]>("suggest_cloud_folders"),
+  addBackupFolder: (path: string) => invoke<Settings>("add_backup_folder", { path }),
+  removeBackupFolder: (path: string) => invoke<Settings>("remove_backup_folder", { path }),
+  restoreFromFolder: (path: string) => invoke<void>("restore_from_folder", { path }),
+  onBackupsSynced: (cb: (n: number) => void): Promise<UnlistenFn> => listen<number>("backups-synced", (e) => cb(e.payload)),
   onLocked: (cb: (reason: string) => void): Promise<UnlistenFn> => listen<string>("vault-locked", (e) => cb(e.payload)),
 };
 

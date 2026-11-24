@@ -1,6 +1,7 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup_sync;
 mod commands;
 mod state;
 mod system;
@@ -9,6 +10,7 @@ use tauri::Manager;
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             #[allow(unused_mut)]
             let mut data_dir = app.path().app_data_dir().expect("app data dir");
@@ -60,6 +62,12 @@ fn main() {
             commands::set_settings,
             commands::load_sample_entries,
             commands::email_overview,
+            commands::backup_status,
+            commands::sync_backups_now,
+            commands::suggest_cloud_folders,
+            commands::add_backup_folder,
+            commands::remove_backup_folder,
+            commands::restore_from_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running VAULTKEY");

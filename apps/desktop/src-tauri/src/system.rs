@@ -1,7 +1,7 @@
 //! Background lock triggers: inactivity, OS session lock, sleep/resume.
 
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 use crate::state::Shared;
 
@@ -33,7 +33,9 @@ fn workstation_locked() -> bool {
 pub fn spawn_monitor(app: AppHandle, shared: Shared) {
     std::thread::spawn(move || {
         let mut last = Instant::now();
+        let mut tick: u64 = 0;
         loop {
+            tick += 1;
             std::thread::sleep(TICK);
             let now = Instant::now();
             let gap = now.duration_since(last);
@@ -53,6 +55,12 @@ pub fn spawn_monitor(app: AppHandle, shared: Shared) {
                 && idle > Duration::from_secs(u64::from(settings.inactivity_minutes) * 60)
             {
                 shared.lock_now(Some(&app), "inactivity");
+            } else if tick % 2 == 0 {
+                // Every ~4 s: refresh outdated backups on plugged-in USB keys and cloud folders.
+                let n = crate::backup_sync::auto_sync(&shared);
+                if n > 0 {
+                    let _ = app.emit("backups-synced", n);
+                }
             }
         }
     });

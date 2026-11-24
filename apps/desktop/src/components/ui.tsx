@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
 
 // ------------------------------------------------------------------ icons (inline, no external assets)
 const paths: Record<string, ReactNode> = {
@@ -225,11 +225,11 @@ export const useToast = () => useContext(ToastCtx);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
-  const push = (text: string, kind: Toast["kind"] = "info") => {
+  const push = useCallback((text: string, kind: Toast["kind"] = "info") => {
     const id = Date.now() + Math.random();
     setItems((x) => [...x, { id, text, kind }]);
     setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), 4500);
-  };
+  }, []);
   return (
     <ToastCtx.Provider value={push}>
       {children}

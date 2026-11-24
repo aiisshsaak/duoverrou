@@ -61,7 +61,7 @@ pub struct DriveView {
     key_status: &'static str,
 }
 
-fn discovered_drives() -> Vec<(RemovableDrive, bool)> {
+pub fn discovered_drives() -> Vec<(RemovableDrive, bool)> {
     let mut out: Vec<(RemovableDrive, bool)> = usb::list_removable_drives().into_iter().map(|d| (d, false)).collect();
     // Development builds only: treat sub-folders of VAULTKEY_DEV_SIMULATED_USB
     // as removable drives so the GUI can be exercised without hardware.
@@ -593,6 +593,8 @@ pub fn set_settings(state: State<'_, Shared>, settings: Settings) -> R<Settings>
     s.inactivity_minutes = s.inactivity_minutes.min(240);
     s.reveal_seconds = s.reveal_seconds.clamp(5, 60);
     s.reauth_minutes = s.reauth_minutes.clamp(1, 60);
+    // Folders are only changed through add/remove_backup_folder (validated).
+    s.backup_folders = state.lock_inner().settings.backup_folders.clone();
     state.save_settings(&s).map_err(|e| e.to_string())?;
     state.lock_inner().settings = s.clone();
     Ok(s)
@@ -691,4 +693,102 @@ mod tests {
         assert_eq!(normalize_domain("  EXAMPLE.org/path "), "example.org");
         assert_eq!(normalize_domain(""), "");
     }
+}
+
+// ------------------------------------------------------------------ automatic & cloud backups
+
+#[derive(Serialize)]
+pub struct BackupStatus {
+    settings: Settings,
+    targets: Vec<crate::backup_sync::Target>,
+}
+
+#[tauri::command]
+pub async fn backup_status(state: State<'_, Shared>) -> R<BackupStatus> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let g = sh.lock_inner();
+        let s = g.session.as_ref().ok_or("LOCKED")?;
+        let (targets, _) = crate::backup_sync::run(s, &g.settings, &sh.vault_path(), false);
+        Ok(BackupStatus { settings: g.settings.clone(), targets })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_backups_now(state: State<'_, Shared>) -> R<usize> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let mut g = sh.lock_inner();
+        g.last_activity = Instant::now();
+        let s = g.session.as_ref().ok_or("LOCKED")?;
+        Ok(crate::backup_sync::run(s, &g.settings, &sh.vault_path(), true).1)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn suggest_cloud_folders() -> Vec<crate::backup_sync::CloudSuggestion> {
+    crate::backup_sync::suggest_cloud_folders()
+}
+
+#[tauri::command]
+pub async fn add_backup_folder(state: State<'_, Shared>, path: String) -> R<Settings> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let dir = PathBuf::from(path.trim());
+        if !dir.is_absolute() || !dir.is_dir() {
+            return Err("That folder doesn't exist.".into());
+        }
+        if dir.starts_with(&sh.data_dir) {
+            return Err("Choose a folder outside VAULTKEY's own data folder.".into());
+        }
+        let dir = dir.to_string_lossy().to_string();
+        let mut g = sh.lock_inner();
+        let mut s = g.settings.clone();
+        if s.backup_folders.iter().any(|f| f.eq_ignore_ascii_case(&dir)) {
+            return Err("This folder is already in the list.".into());
+        }
+        if s.backup_folders.len() >= crate::backup_sync::MAX_FOLDERS {
+            return Err("You can use up to 5 backup folders.".into());
+        }
+        s.backup_folders.push(dir);
+        s.cloud_backup = true;
+        sh.save_settings(&s).map_err(|e| e.to_string())?;
+        g.settings = s.clone();
+        if let Some(session) = g.session.as_ref() {
+            crate::backup_sync::run(session, &s, &sh.vault_path(), true);
+        }
+        Ok(s)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn remove_backup_folder(state: State<'_, Shared>, path: String) -> R<Settings> {
+    let mut g = state.lock_inner();
+    let mut s = g.settings.clone();
+    s.backup_folders.retain(|f| f != &path);
+    state.save_settings(&s).map_err(|e| e.to_string())?;
+    g.settings = s.clone();
+    Ok(s)
+}
+
+/// Restore on a clean PC from a backup folder (e.g. OneDrive). Picks the most
+/// recent VAULTKEY backup in that folder.
+#[tauri::command]
+pub async fn restore_from_folder(state: State<'_, Shared>, path: String) -> R<()> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let backup = std::fs::read_dir(PathBuf::from(&path))
+            .map_err(|_| "That folder can't be opened.".to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "vkbackup"))
+            .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+            .ok_or("No VAULTKEY backup was found in that folder.")?;
+        vaultkey_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
+        Ok(())
+    })
+    .await
 }

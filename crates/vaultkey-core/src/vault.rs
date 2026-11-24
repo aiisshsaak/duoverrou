@@ -744,6 +744,28 @@ impl Session {
     pub fn write_backup(&self, usb_root: &Path) -> Result<PathBuf> {
         let dest = KeyFile::backup_path_for(usb_root, &self.header.vault_id);
         std::fs::create_dir_all(dest.parent().unwrap())?;
+        self.write_backup_file(&dest)
+    }
+
+    /// File name used for backups in ordinary folders (e.g. a OneDrive or
+    /// Dropbox folder). Contains only the public vault id.
+    pub fn folder_backup_name(vault_id: &Id) -> String {
+        format!("VAULTKEY-{}.vkbackup", hex::encode(vault_id))
+    }
+
+    /// Write an encrypted backup into an existing folder (cloud sync folder).
+    /// The folder must already exist; it is never created implicitly.
+    pub fn write_backup_to_folder(&self, folder: &Path) -> Result<PathBuf> {
+        if !folder.is_dir() {
+            return Err(VaultError::NotFound);
+        }
+        self.write_backup_file(&folder.join(Self::folder_backup_name(&self.header.vault_id)))
+    }
+
+    /// Consistent, ciphertext-only copy written atomically (temp + rename),
+    /// then re-opened to validate its header.
+    pub fn write_backup_file(&self, dest: &Path) -> Result<PathBuf> {
+        let dest = dest.to_path_buf();
         let tmp = dest.with_extension("vkbackup.tmp");
         let _ = std::fs::remove_file(&tmp);
         self.conn.execute("VACUUM INTO ?1", params![tmp.to_string_lossy()])?;

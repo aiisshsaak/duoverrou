@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, errText, type AppStatus, type Drive } from "../api";
+import { api, errText, pickFolder, type AppStatus, type Drive } from "../api";
 import { Field, Icon, Logo, RecoveryCodeCheck, RecoveryCodeView, Spinner, StrengthMeter, PasswordInput } from "../components/ui";
 
 function useDrives(intervalMs = 1200) {
@@ -223,22 +223,32 @@ function Restore({ onBack, onRestored }: { onBack: () => void; onRestored: () =>
   const [root, setRoot] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const go = async () => {
+  const go = async (fn: () => Promise<void>) => {
     setBusy(true); setErr("");
-    try { await api.restoreBackup(root); onRestored(); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+    try { await fn(); onRestored(); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+  };
+  const fromFolder = async () => {
+    const dir = await pickFolder("Choose the folder that holds your VAULTKEY backup (e.g. OneDrive)");
+    if (dir) go(() => api.restoreFromFolder(dir));
   };
   return (
     <div className="center-screen">
       <div className="auth-card">
         <Logo size={44} />
         <h1>Restore on this computer</h1>
-        <p className="lead">Insert your <b>recovery USB</b>. VAULTKEY copies the encrypted backup to this computer. You will then unlock it with that USB and your passphrase, or with your recovery code.</p>
+        <p className="lead">Bring back your vault from a backup. It stays locked: afterwards you open it with one of your USB keys and your passphrase, or with your recovery code.</p>
+        <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>From a USB stick</h3>
         <div className="col">
-          {withBackup.length === 0 && <NoDrives text="Insert your recovery USB key." />}
+          {withBackup.length === 0 && <NoDrives text="Insert the USB stick that holds your backup." />}
           {withBackup.map((d) => <DriveOption key={d.root} d={d} selected={root === d.root} onClick={() => setRoot(d.root)} note="Encrypted VAULTKEY backup found" />)}
         </div>
+        <button className="btn primary block" style={{ marginTop: 10 }} disabled={!root || busy} onClick={() => go(() => api.restoreBackup(root))}>{busy ? <><Spinner /> Restoring…</> : "Restore from this USB stick"}</button>
+        <div className="divider" />
+        <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>From a cloud folder</h3>
+        <p className="small muted" style={{ marginTop: 0 }}>Sign in to OneDrive, Google Drive, Dropbox… on this PC first and let it finish downloading. Then pick the folder where VAULTKEY saved your backup.</p>
+        <button className="btn block" disabled={busy} onClick={fromFolder}><Icon name="backup" size={16} />Choose a folder…</button>
         {err && <p className="error">{err}</p>}
-        <div className="modal-foot"><button className="btn ghost" onClick={onBack}>Back</button><button className="btn primary" disabled={!root || busy} onClick={go}>{busy ? <><Spinner /> Restoring…</> : "Restore backup"}</button></div>
+        <div className="modal-foot"><button className="btn ghost" onClick={onBack}>Back</button></div>
       </div>
     </div>
   );
