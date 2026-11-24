@@ -17,6 +17,8 @@ pub const HDR_MAC_LABEL: &[u8] = b"DUOVERROU/v1/header";
 pub const INFO_RECORD_KEY: &[u8] = b"DUOVERROU/v1/record-key";
 pub const INFO_HEADER_MAC: &[u8] = b"DUOVERROU/v1/header-mac";
 pub const INFO_PW_CHECK: &[u8] = b"DUOVERROU/v1/passphrase-check";
+/// Domain label of the record-set commitment kept in the system record.
+pub const CONTENTS_LABEL: &[u8] = b"DUOVERROU/v1/contents";
 
 pub type Id = [u8; 16];
 

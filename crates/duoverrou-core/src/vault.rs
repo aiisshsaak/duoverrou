@@ -11,7 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::{self, SecretKey};
 use crate::entry::{Entry, EntryInput, EntrySummary, PasswordHistoryItem, MAX_HISTORY};
-use crate::error::{Result, VaultError};
+use crate::error::{IntegrityIssue, Result, VaultError};
 use crate::format::*;
 use crate::generator::{estimate_bits, WEAK_BELOW_BITS};
 use crate::keyfile::KeyFile;
@@ -108,6 +108,25 @@ pub(crate) fn get_record(conn: &Connection, vault_id: &Id, k_rec: &SecretKey, id
     crypto::aead_open(k_rec, &nonce, &ct, &record_aad(vault_id, id))
 }
 
+/// Commitment to the exact set of encrypted records: SHA-256 over every
+/// (record id, nonce) pair in id order, excluding the system record. Each
+/// write uses a fresh random nonce and the AEAD binds the nonce to its
+/// ciphertext, so removing, adding, or swapping in an older version of any
+/// record changes this value.
+fn records_digest(conn: &Connection) -> Result<String> {
+    let mut stmt = conn.prepare("SELECT id, nonce FROM records WHERE id != ?1 ORDER BY id")?;
+    let mut buf = CONTENTS_LABEL.to_vec();
+    let rows = stmt.query_map(params![SYSTEM_RECORD_ID.as_slice()], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+    for row in rows {
+        let (id, nonce) = row?;
+        buf.extend_from_slice(&(id.len() as u32).to_be_bytes());
+        buf.extend_from_slice(&id);
+        buf.extend_from_slice(&(nonce.len() as u32).to_be_bytes());
+        buf.extend_from_slice(&nonce);
+    }
+    Ok(hex::encode(crypto::sha256(&buf)))
+}
+
 fn record_ids(conn: &Connection) -> Result<Vec<Id>> {
     let mut stmt = conn.prepare("SELECT id FROM records")?;
     let ids = stmt
@@ -197,6 +216,18 @@ struct SystemRecord {
     devices: BTreeMap<String, DeviceInfo>,
     recovery_code_created_at: u64,
     last_rotation_at: u64,
+    /// Header generation this record was written with (binds the record set
+    /// to the authenticated header).
+    #[serde(default)]
+    generation: u64,
+    /// `records_digest` at that generation. Empty = written by an older build.
+    #[serde(default)]
+    contents: String,
+    /// Backups whose generation falls in (lo, hi] belong to a newer version
+    /// the user chose not to use (accepted rollback). They are moved aside,
+    /// never overwritten.
+    #[serde(default)]
+    keep_backups: Option<(u64, u64)>,
 }
 
 impl Drop for SystemRecord {
@@ -249,6 +280,14 @@ pub enum AuthMethod {
     RecoveryCode { slot_id: Id },
 }
 
+/// Options for unlocking.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnlockOptions {
+    /// Open the vault even though an integrity issue was found. Only set this
+    /// after showing the issue to the user and getting explicit consent.
+    pub accept_integrity_issue: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BackupInfo {
     pub vault_id: String,
@@ -283,7 +322,12 @@ impl LockedVault {
     }
 
     /// Unlock with a USB key file + master passphrase (spec §5.1).
+    /// Fails with `VaultError::Integrity` on rollback or record tampering.
     pub fn unlock_with_usb(&self, key_path: &Path, passphrase: &str) -> Result<Session> {
+        self.unlock_with_usb_opts(key_path, passphrase, UnlockOptions::default())
+    }
+
+    pub fn unlock_with_usb_opts(&self, key_path: &Path, passphrase: &str, opts: UnlockOptions) -> Result<Session> {
         let kf = KeyFile::read(key_path)?;
         if kf.vault_id != self.header.vault_id {
             return Err(VaultError::KeyFileVaultMismatch);
@@ -316,11 +360,17 @@ impl LockedVault {
             self.header.clone(),
             keys,
             AuthMethod::Usb { slot_id: kf.slot_id, key_path: key_path.to_path_buf() },
+            kf.seen_generation,
+            opts,
         )
     }
 
     /// Unlock with the paper recovery code (spec §5.5). No passphrase needed.
     pub fn unlock_with_recovery_code(&self, code: &str) -> Result<Session> {
+        self.unlock_with_recovery_code_opts(code, UnlockOptions::default())
+    }
+
+    pub fn unlock_with_recovery_code_opts(&self, code: &str, opts: UnlockOptions) -> Result<Session> {
         let code = RecoveryCode::parse(code)?;
         let pk = crypto::x25519_public(&code.key)?;
         let slot = self
@@ -342,7 +392,7 @@ impl LockedVault {
         )?;
         let keys = Keys::from_vek(vek_from_plain(&pt)?);
         verify_header(&self.header, &keys.k_mac)?;
-        Session::start(&self.path, self.header.clone(), keys, AuthMethod::RecoveryCode { slot_id: slot.slot_id })
+        Session::start(&self.path, self.header.clone(), keys, AuthMethod::RecoveryCode { slot_id: slot.slot_id }, 0, opts)
     }
 }
 
@@ -440,6 +490,8 @@ pub fn create_vault(opts: CreateOptions<'_>) -> Result<(Session, RecoveryCode)> 
         let tx = conn.transaction()?;
         init_schema(&tx)?;
         write_header(&tx, &header)?;
+        system.generation = header.generation;
+        system.contents = records_digest(&tx)?;
         put_record(&tx, &header.vault_id, &keys.k_rec, &SYSTEM_RECORD_ID, &Zeroizing::new(serde_json::to_vec(&system)?))?;
         tx.commit()?;
     }
@@ -449,6 +501,8 @@ pub fn create_vault(opts: CreateOptions<'_>) -> Result<(Session, RecoveryCode)> 
         header,
         keys,
         AuthMethod::Usb { slot_id: master.slot_id, key_path },
+        0,
+        UnlockOptions::default(),
     )?;
     Ok((session, code))
 }
@@ -467,7 +521,7 @@ pub struct Session {
 }
 
 impl Session {
-    fn start(path: &Path, header: VaultHeader, keys: Keys, auth: AuthMethod) -> Result<Session> {
+    fn start(path: &Path, header: VaultHeader, keys: Keys, auth: AuthMethod, pin: u64, opts: UnlockOptions) -> Result<Session> {
         let conn = open_conn(path, false, false)?;
         // Re-read and compare: the header we authenticated must be the one on disk.
         let disk = read_header(&conn)?;
@@ -476,6 +530,24 @@ impl Session {
         }
         let raw = get_record(&conn, &header.vault_id, &keys.k_rec, &SYSTEM_RECORD_ID)?;
         let system: SystemRecord = serde_json::from_slice(&raw)?;
+
+        // Integrity (anti-rollback) checks, spec §5.7.
+        let legacy = system.contents.is_empty();
+        let issue = if header.generation < pin {
+            Some(IntegrityIssue::Rollback { vault_generation: header.generation, seen_generation: pin })
+        } else if legacy && pin > 0 {
+            Some(IntegrityIssue::ContentsMismatch)
+        } else if !legacy && (system.generation != header.generation || system.contents != records_digest(&conn)?) {
+            Some(IntegrityIssue::ContentsMismatch)
+        } else {
+            None
+        };
+        if let Some(i) = &issue {
+            if !opts.accept_integrity_issue {
+                return Err(VaultError::Integrity(i.clone()));
+            }
+        }
+
         let mut s = Session { path: path.to_path_buf(), conn, header, keys, auth, system };
         let slot = match &s.auth {
             AuthMethod::Usb { slot_id, .. } | AuthMethod::RecoveryCode { slot_id } => hex::encode(slot_id),
@@ -483,8 +555,92 @@ impl Session {
         if let Some(d) = s.system.devices.get_mut(&slot) {
             d.last_used_at = Some(now());
         }
-        s.save_system()?;
+        if issue.is_some() || legacy {
+            // Re-baseline: the user accepted what is on disk (or the vault was
+            // written by an older build). Jump past every version the key has
+            // seen so pins stay monotonic, and remember that backups from that
+            // newer branch must be kept aside rather than overwritten.
+            s.adopt_as_latest(pin)?;
+        } else {
+            s.save_system()?;
+            s.pin_current_key();
+        }
         Ok(s)
+    }
+
+    /// Generation of the vault as currently open. Increases on every change.
+    pub fn generation(&self) -> u64 {
+        self.header.generation
+    }
+
+    /// Treat this vault as the latest version even though a newer one
+    /// (`seen_generation`) exists elsewhere. Newer backups in the skipped
+    /// range are moved aside, not overwritten, by later backup writes.
+    pub fn adopt_as_latest(&mut self, seen_generation: u64) -> Result<()> {
+        let mut header = self.header.clone();
+        let mut system = self.system.clone();
+        if seen_generation > header.generation {
+            let (lo, hi) = system.keep_backups.unwrap_or((header.generation, seen_generation));
+            system.keep_backups = Some((lo.min(header.generation), hi.max(seen_generation)));
+            header.generation = seen_generation;
+        }
+        self.commit(header, system, None, |_, _, _| Ok(()))
+    }
+
+    /// True if a backup at `generation` must be preserved instead of replaced.
+    pub fn must_keep_backup(&self, generation: u64) -> bool {
+        generation > self.header.generation
+            || self.system.keep_backups.is_some_and(|(lo, hi)| generation > lo && generation <= hi)
+    }
+
+    /// Raise the rollback pin on a connected key file of this vault (active
+    /// slots only). Returns the key's pin after the call.
+    pub fn pin_key(&self, key_path: &Path) -> Result<u64> {
+        let kf = KeyFile::read(key_path)?;
+        if kf.vault_id != self.header.vault_id {
+            return Err(VaultError::KeyFileVaultMismatch);
+        }
+        if !self.header.slot(&kf.slot_id).is_some_and(|s| s.status == SlotStatus::Active) {
+            return Ok(kf.seen_generation);
+        }
+        KeyFile::raise_pin(key_path, self.header.generation)?;
+        Ok(kf.seen_generation.max(self.header.generation))
+    }
+
+    /// Best effort: the USB that unlocked this session may already be gone
+    /// (the removal watcher then locks anyway).
+    fn pin_current_key(&self) {
+        if let AuthMethod::Usb { key_path, .. } = &self.auth {
+            let _ = KeyFile::raise_pin(key_path, self.header.generation);
+        }
+    }
+
+    /// Single write path for every change: applies `change` inside one SQLite
+    /// transaction, bumps the generation, re-MACs the header and refreshes the
+    /// record-set commitment, then raises the pin on the current USB key.
+    /// `change` receives (tx, current keys, keys to write with).
+    fn commit<F>(&mut self, mut header: VaultHeader, mut system: SystemRecord, new_keys: Option<Keys>, change: F) -> Result<()>
+    where
+        F: FnOnce(&Connection, &Keys, &Keys) -> Result<()>,
+    {
+        let tx = self.conn.transaction()?;
+        {
+            let keys = new_keys.as_ref().unwrap_or(&self.keys);
+            change(&tx, &self.keys, keys)?;
+            finalize_header(&mut header, &keys.k_mac);
+            system.generation = header.generation;
+            system.contents = records_digest(&tx)?;
+            put_record(&tx, &header.vault_id, &keys.k_rec, &SYSTEM_RECORD_ID, &Zeroizing::new(serde_json::to_vec(&system)?))?;
+            write_header(&tx, &header)?;
+        }
+        tx.commit()?;
+        if let Some(k) = new_keys {
+            self.keys = k;
+        }
+        self.header = header;
+        self.system = system;
+        self.pin_current_key();
+        Ok(())
     }
 
     /// Explicit lock (equivalent to drop).
@@ -589,18 +745,13 @@ impl Session {
 
         let mut header = self.header.clone();
         header.slots.push(seal_slot(&header, kf.slot_id, role, &pk, Some(&k_pw), &self.keys.vek)?);
-        finalize_header(&mut header, &self.keys.k_mac);
         let mut system = self.system.clone();
         system.devices.insert(
             hex::encode(kf.slot_id),
             DeviceInfo { label: label.into(), role, enrolled_at: now(), last_used_at: None, revoked_at: None },
         );
-        let tx = self.conn.transaction()?;
-        write_header(&tx, &header)?;
-        put_record(&tx, &header.vault_id, &self.keys.k_rec, &SYSTEM_RECORD_ID, &Zeroizing::new(serde_json::to_vec(&system)?))?;
-        tx.commit()?;
-        self.header = header;
-        self.system = system;
+        self.commit(header, system, None, |_, _, _| Ok(()))?;
+        let _ = self.pin_key(&KeyFile::path_for(usb_root, &self.header.vault_id));
 
         if role == Role::RecoveryUsb {
             self.write_backup(usb_root)?;
@@ -718,24 +869,17 @@ impl Session {
             let kpw = s.role.is_usb().then_some(k_pw);
             *s = seal_slot(&snapshot, s.slot_id, s.role, &s.pk.clone(), kpw, &new_keys.vek)?;
         }
-        finalize_header(&mut header, &new_keys.k_mac);
         system.last_rotation_at = now();
-
-        let tx = self.conn.transaction()?;
-        for id in record_ids(&tx)? {
-            if id == SYSTEM_RECORD_ID {
-                continue;
+        self.commit(header, system, Some(new_keys), |tx, old, new| {
+            for id in record_ids(tx)? {
+                if id == SYSTEM_RECORD_ID {
+                    continue;
+                }
+                let pt = get_record(tx, &vault_id, &old.k_rec, &id)?;
+                put_record(tx, &vault_id, &new.k_rec, &id, &pt)?;
             }
-            let pt = get_record(&tx, &vault_id, &self.keys.k_rec, &id)?;
-            put_record(&tx, &vault_id, &new_keys.k_rec, &id, &pt)?;
-        }
-        put_record(&tx, &vault_id, &new_keys.k_rec, &SYSTEM_RECORD_ID, &Zeroizing::new(serde_json::to_vec(&system)?))?;
-        write_header(&tx, &header)?;
-        tx.commit()?;
-        self.keys = new_keys;
-        self.header = header;
-        self.system = system;
-        Ok(())
+            Ok(())
+        })
     }
 
     // ---------------------------------------------------- backups
@@ -764,8 +908,20 @@ impl Session {
 
     /// Consistent, ciphertext-only copy written atomically (temp + rename),
     /// then re-opened to validate its header.
+    /// An existing backup that must be kept (newer than this vault, or from a
+    /// version the user chose not to use) is renamed to `*.kept-g<N>.dvbackup`
+    /// first, never overwritten.
     pub fn write_backup_file(&self, dest: &Path) -> Result<PathBuf> {
         let dest = dest.to_path_buf();
+        if let Ok(old) = inspect_backup(&dest) {
+            if old.vault_id == hex::encode(self.header.vault_id) && self.must_keep_backup(old.generation) {
+                let mut kept = dest.with_extension(format!("kept-g{}.dvbackup", old.generation));
+                if kept.exists() {
+                    kept = dest.with_extension(format!("kept-g{}-{}.dvbackup", old.generation, now()));
+                }
+                std::fs::rename(&dest, &kept)?;
+            }
+        }
         let tmp = dest.with_extension("dvbackup.tmp");
         let _ = std::fs::remove_file(&tmp);
         self.conn.execute("VACUUM INTO ?1", params![tmp.to_string_lossy()])?;
@@ -781,9 +937,10 @@ impl Session {
         Ok(serde_json::from_slice(&raw)?)
     }
 
-    fn store_entry(&self, id: &Id, e: &Entry) -> Result<()> {
+    fn store_entry(&mut self, id: &Id, e: &Entry) -> Result<()> {
         let pt = Zeroizing::new(serde_json::to_vec(e)?);
-        put_record(&self.conn, &self.header.vault_id, &self.keys.k_rec, id, &pt)
+        let vid = self.header.vault_id;
+        self.commit(self.header.clone(), self.system.clone(), None, |tx, _, k| put_record(tx, &vid, &k.k_rec, id, &pt))
     }
 
     fn parse_id(id: &str) -> Result<Id> {
@@ -842,11 +999,12 @@ impl Session {
 
     pub fn delete_entry(&mut self, id: &str) -> Result<()> {
         let rid = Self::parse_id(id)?;
-        let n = self.conn.execute("DELETE FROM records WHERE id = ?1", params![rid.as_slice()])?;
-        if n == 0 {
-            return Err(VaultError::NotFound);
-        }
-        Ok(())
+        self.commit(self.header.clone(), self.system.clone(), None, |tx, _, _| {
+            match tx.execute("DELETE FROM records WHERE id = ?1", params![rid.as_slice()])? {
+                0 => Err(VaultError::NotFound),
+                _ => Ok(()),
+            }
+        })
     }
 
     /// Listing view with weak / reused / expired flags. Passwords are compared

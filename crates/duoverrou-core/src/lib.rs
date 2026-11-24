@@ -14,9 +14,9 @@ pub mod recovery;
 pub mod usb;
 pub mod vault;
 
-pub use error::{Result, VaultError};
+pub use error::{IntegrityIssue, Result, VaultError};
 pub use format::{KdfPolicy, Role, SlotStatus};
-pub use vault::{create_vault, inspect_backup, restore_backup, CreateOptions, LockedVault, Session};
+pub use vault::{create_vault, inspect_backup, restore_backup, CreateOptions, LockedVault, Session, UnlockOptions};
 
 #[cfg(test)]
 mod tests;

@@ -5,6 +5,7 @@
 
 mod primitives;
 mod vault_tests;
+mod integrity_tests;
 
 use std::path::PathBuf;
 use tempfile::TempDir;

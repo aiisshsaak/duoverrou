@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, errText, pickFolder, type AppStatus, type Drive } from "../api";
+import { api, errText, integrityIssue, pickFolder, type AppStatus, type Drive, type IntegrityIssue } from "../api";
+import { IntegrityDialog } from "./Integrity";
 import { Field, Icon, Logo, RecoveryCodeCheck, RecoveryCodeView, Spinner, StrengthMeter, PasswordInput } from "../components/ui";
 
 function useDrives(intervalMs = 1200) {
@@ -74,14 +75,21 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
   const [code, setCode] = useState("");
   const selected = withKey.find((d) => d.root === root) ?? withKey[0];
 
+  const [issue, setIssue] = useState<IntegrityIssue | null>(null);
+  const [switched, setSwitched] = useState(false);
+
+  const attempt = async (accept: boolean) => {
+    if (recovery) await api.unlockRecovery(code, accept);
+    else await api.unlockUsb(selected!.root, pw, accept);
+    setPw(""); setCode(""); setIssue(null);
+    onUnlocked();
+  };
   const unlock = async () => {
-    setBusy(true); setErr("");
-    try {
-      if (recovery) await api.unlockRecovery(code);
-      else await api.unlockUsb(selected!.root, pw);
-      setPw(""); setCode("");
-      onUnlocked();
-    } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+    setBusy(true); setErr(""); setSwitched(false);
+    try { await attempt(false); } catch (e) {
+      const i = integrityIssue(e);
+      if (i) setIssue(i); else setErr(errText(e));
+    } finally { setBusy(false); }
   };
 
   return (
@@ -90,7 +98,10 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
         <Logo size={44} />
         <h1>{recovery ? "Recover access" : "Unlock your vault"}</h1>
         <p className="lead">{recovery ? "Enter the paper recovery code you wrote down when you created the vault." : "Insert one of your DuoVerrou USB keys and enter your master passphrase."}</p>
-        {lockMsg && <div className="banner info" style={{ marginBottom: 16 }}><Icon name="lock" /><div className="b-text">{lockMsg}</div></div>}
+        {switched
+          ? <div className="banner ok" style={{ marginBottom: 16 }}><Icon name="check" /><div className="b-text">Switched to the backup copy. Unlock it with your USB key and passphrase.</div></div>
+          : lockMsg && <div className="banner info" style={{ marginBottom: 16 }}><Icon name="lock" /><div className="b-text">{lockMsg}</div></div>}
+        {issue && <IntegrityDialog issue={issue} onCancel={() => setIssue(null)} onOpenAnyway={() => attempt(true)} onSwitched={() => { setIssue(null); setSwitched(true); }} />}
         {!recovery ? (
           <div className="col" style={{ gap: 14 }}>
             {withKey.length === 0 ? (

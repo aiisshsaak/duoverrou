@@ -34,6 +34,7 @@ pub fn spawn_monitor(app: AppHandle, shared: Shared) {
     std::thread::spawn(move || {
         let mut last = Instant::now();
         let mut tick: u64 = 0;
+        let mut alerted: Option<u64> = None;
         loop {
             tick += 1;
             std::thread::sleep(TICK);
@@ -45,6 +46,7 @@ pub fn spawn_monitor(app: AppHandle, shared: Shared) {
                 (g.session.is_some(), g.settings.clone(), g.last_activity.elapsed())
             };
             if !unlocked {
+                alerted = None;
                 continue;
             }
             if settings.lock_on_sleep && gap > SLEEP_GAP {
@@ -57,10 +59,15 @@ pub fn spawn_monitor(app: AppHandle, shared: Shared) {
                 shared.lock_now(Some(&app), "inactivity");
             } else if tick % 2 == 0 {
                 // Every ~4 s: refresh outdated backups on plugged-in USB keys and cloud folders.
-                let n = crate::backup_sync::auto_sync(&shared);
+                let (n, newer) = crate::backup_sync::auto_sync(&shared);
                 if n > 0 {
                     let _ = app.emit("backups-synced", n);
                 }
+                // Rollback alarm: tell the UI once per newly seen newer version.
+                if newer.is_some() && newer != alerted {
+                    let _ = app.emit("integrity-alert", newer);
+                }
+                alerted = newer;
             }
         }
     });

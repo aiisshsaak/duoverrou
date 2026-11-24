@@ -18,7 +18,7 @@ Email identities and passkeys exist as clearly marked prototype screens.
 
 | Area | Status |
 |---|---|
-| Crypto core, USB keys, revocation, recovery, backups | ✅ Live — 40 automated tests (39 core security + 1 desktop) |
+| Crypto core, USB keys, revocation, recovery, backups | ✅ Live — 49 automated tests (46 core security + 3 desktop), incl. anti-rollback |
 | Desktop GUI (Tauri + React): onboarding, unlock, dashboard, vault, USB devices, security center, backups, settings | ✅ Live (dev build; real-hardware test pending) |
 | Auto-lock: USB removal, inactivity, Windows lock, sleep, exit, manual | ✅ Live |
 | Email identities | 🟨 Partial (address overview live; OAuth/aliases prototype) |

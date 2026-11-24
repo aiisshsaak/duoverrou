@@ -8,7 +8,7 @@ Stated plainly so that nobody relies on a protection DuoVerrou does not provide.
 2. **Offline passphrase guessing is possible for someone holding a key file *and* a vault copy** (e.g. a stolen recovery USB, which carries both). Protection then rests on passphrase strength and Argon2id cost (512 MiB, ≥ 1 s per guess on the reference machine). This is the low-entropy-PSK caveat of RFC 9180 §9.5.
 3. **The recovery code is a single factor.** Anyone with the code and a vault copy has full access. Keep it on paper, away from USB keys.
 4. **Revocation is not retroactive.** A revoked party keeps whatever they could already decrypt (e.g. an old backup).
-5. **Rollback:** an attacker who can replace the vault file can roll it back to an older (still valid) state. Detection via generation pinning on USB keys is planned (M4).
+5. **Rollback is detected, not prevented, and only with a witness.** USB keys pin the newest version they saw, and backups carry their version, so an older vault file is refused (until the user accepts) whenever one of them is present. An attacker who replaces the vault file *and* every key and backup with older copies is not detected. The pin is not authenticated; someone holding the key can lower it. Accepting the warning is the user's choice; newer backups are then kept aside as `*.kept-g<N>.dvbackup` files, not deleted.
 
 6a. **Cloud folder backups keep history.** OneDrive/Drive/Dropbox retain old versions; an old version can be opened by any USB key that was valid when it was written (plus the passphrase). Revocation does not reach those copies.
 6b. **Backups are one-way from a single primary PC.** Using the same vault on two PCs is not supported; edits on a second PC are not merged.

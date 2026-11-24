@@ -10,6 +10,7 @@ import { UsbScreen } from "./screens/Usb";
 import { SecurityScreen } from "./screens/Security";
 import { BackupsScreen } from "./screens/Backups";
 import { SettingsScreen } from "./screens/Settings";
+import { RollbackAlarm } from "./screens/Integrity";
 
 export type Page = "dashboard" | "vault" | "email" | "passkeys" | "usb" | "security" | "backups" | "settings";
 
@@ -31,6 +32,7 @@ const LOCK_REASONS: Record<string, string> = {
   sleep: "Vault locked because the computer went to sleep.",
   manual: "Vault locked.",
   app_exit: "Vault locked.",
+  replaced_with_copy: "Switched to the backup copy. Unlock it with your USB key and passphrase.",
 };
 
 export default function App() {
@@ -61,6 +63,7 @@ function Shell({ page, setPage, onLock }: { page: Page; setPage: (p: Page) => vo
   const [info, setInfo] = useState<VaultInfo | null>(null);
   const [current, setCurrent] = useState<Device | null>(null);
   const lastTouch = useRef(0);
+  const [pageKey, setPageKey] = useState(0); // bump to reload the current page
 
   useEffect(() => {
     api.info().then(setInfo).catch(() => {});
@@ -106,7 +109,8 @@ function Shell({ page, setPage, onLock }: { page: Page; setPage: (p: Page) => vo
           <button className="btn danger block" onClick={onLock}><Icon name="lock" size={16} />Lock now</button>
         </div>
       </aside>
-      <main className="main">
+      <main className="main" key={pageKey}>
+        <RollbackAlarm onResolved={() => setPageKey((k) => k + 1)} />
         {page === "dashboard" && <Dashboard go={setPage} />}
         {page === "vault" && <VaultScreen />}
         {page === "email" && <EmailScreen />}

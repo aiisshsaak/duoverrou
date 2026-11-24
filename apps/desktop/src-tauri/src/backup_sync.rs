@@ -6,10 +6,15 @@
 //!   * up to 5 user-chosen folders, typically cloud sync folders
 //!     (OneDrive, Google Drive, Dropbox, ...).
 //!
-//! A target is rewritten only when the PC vault is newer than the backup.
-//! A backup whose header generation is *higher* than the live vault (e.g. the
-//! PC was restored from an older copy) is never overwritten automatically.
-//! Every backup is ciphertext only; no keys are written to folders.
+//! Every change to the vault increases its (authenticated) generation, so
+//! targets are compared by generation, not by file time. A target is
+//! rewritten only when it is older than the PC vault.
+//!
+//! Rollback alarm: a backup with a *higher* generation than the PC vault, or
+//! a connected USB key whose pin says it has seen a higher generation, means
+//! the PC vault may have been replaced by an older copy. Such a target is
+//! never overwritten; it is reported as "newer_elsewhere" and the user must
+//! choose (use that copy, or keep this one). Every backup is ciphertext only.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -31,6 +36,10 @@ pub struct Target {
     /// "up_to_date" | "outdated" | "missing" | "newer_elsewhere" | "unavailable" | "excluded"
     pub state: &'static str,
     pub modified_at: Option<u64>,
+    /// Generation of the backup file at this target, if readable.
+    pub generation: Option<u64>,
+    /// USB keys only: highest generation this key has seen (rollback pin).
+    pub key_seen: Option<u64>,
 }
 
 fn mtime(p: &Path) -> Option<SystemTime> {
@@ -41,18 +50,16 @@ fn secs(t: Option<SystemTime>) -> Option<u64> {
     t?.duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
-fn classify(backup: &Path, vault_mtime: Option<SystemTime>, live_generation: u64) -> (&'static str, Option<u64>) {
+fn classify(backup: &Path, live_generation: u64) -> (&'static str, Option<u64>, Option<u64>) {
     if !backup.exists() {
-        return ("missing", None);
+        return ("missing", None, None);
     }
-    let modified = mtime(backup);
+    let modified = secs(mtime(backup));
     match inspect_backup(backup) {
-        Ok(info) if info.generation > live_generation => ("newer_elsewhere", secs(modified)),
-        Ok(_) => match (modified, vault_mtime) {
-            (Some(b), Some(v)) if b >= v => ("up_to_date", secs(modified)),
-            _ => ("outdated", secs(modified)),
-        },
-        Err(_) => ("outdated", secs(modified)), // corrupted/unreadable backup: replace it
+        Ok(info) if info.generation > live_generation => ("newer_elsewhere", modified, Some(info.generation)),
+        Ok(info) if info.generation == live_generation => ("up_to_date", modified, Some(info.generation)),
+        Ok(info) => ("outdated", modified, Some(info.generation)),
+        Err(_) => ("outdated", modified, None), // corrupted/unreadable backup: replace it
     }
 }
 
@@ -81,23 +88,28 @@ fn usb_included(role: Role, s: &Settings) -> bool {
 
 /// Compute target states; when `write` is true, refresh every outdated or
 /// missing target. Returns the targets and how many were written.
-pub fn run(session: &Session, settings: &Settings, vault_path: &Path, write: bool) -> (Vec<Target>, usize) {
-    let live_generation = session.info().map(|i| i.generation).unwrap_or(0);
-    let vault_mtime = mtime(vault_path);
+pub fn run(session: &Session, settings: &Settings, write: bool) -> (Vec<Target>, usize) {
+    let live_generation = session.generation();
     let mut out = Vec::new();
     let mut written = 0;
 
     for (root, label, role) in connected_usb_keys(session) {
+        let key_path = KeyFile::path_for(&root, &session.vault_id());
+        // Raise the key's pin (writes only when it is behind); read it otherwise.
+        let key_seen = if write { session.pin_key(&key_path).ok() } else { KeyFile::read(&key_path).ok().map(|k| k.seen_generation) };
         let path = KeyFile::backup_path_for(&root, &session.vault_id());
-        let (mut state, mut modified) = classify(&path, vault_mtime, live_generation);
-        if !usb_included(role, settings) {
-            state = if state == "up_to_date" { state } else { "excluded" };
+        let (mut state, mut modified, mut generation) = classify(&path, live_generation);
+        if key_seen.is_some_and(|g| g > live_generation) {
+            state = "newer_elsewhere";
+        } else if !usb_included(role, settings) {
+            state = if state == "up_to_date" || state == "newer_elsewhere" { state } else { "excluded" };
         } else if write && (state == "outdated" || state == "missing") && session.write_backup(&root).is_ok() {
             written += 1;
             state = "up_to_date";
             modified = secs(mtime(&path));
+            generation = Some(live_generation);
         }
-        out.push(Target { kind: "usb", label, path: root.to_string_lossy().to_string(), role: Some(role), state, modified_at: modified });
+        out.push(Target { kind: "usb", label, path: root.to_string_lossy().to_string(), role: Some(role), state, modified_at: modified, generation, key_seen });
     }
 
     if settings.cloud_backup {
@@ -105,30 +117,43 @@ pub fn run(session: &Session, settings: &Settings, vault_path: &Path, write: boo
             let dir = PathBuf::from(folder);
             let label = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.clone());
             if !dir.is_dir() {
-                out.push(Target { kind: "folder", label, path: folder.clone(), role: None, state: "unavailable", modified_at: None });
+                out.push(Target { kind: "folder", label, path: folder.clone(), role: None, state: "unavailable", modified_at: None, generation: None, key_seen: None });
                 continue;
             }
             let path = dir.join(Session::folder_backup_name(&session.vault_id()));
-            let (mut state, mut modified) = classify(&path, vault_mtime, live_generation);
+            let (mut state, mut modified, mut generation) = classify(&path, live_generation);
             if write && (state == "outdated" || state == "missing") && session.write_backup_to_folder(&dir).is_ok() {
                 written += 1;
                 state = "up_to_date";
                 modified = secs(mtime(&path));
+                generation = Some(live_generation);
             }
-            out.push(Target { kind: "folder", label, path: folder.clone(), role: None, state, modified_at: modified });
+            out.push(Target { kind: "folder", label, path: folder.clone(), role: None, state, modified_at: modified, generation, key_seen: None });
         }
     }
     (out, written)
 }
 
+/// Highest generation seen anywhere that is newer than the PC vault.
+pub fn newest_elsewhere(targets: &[Target], live_generation: u64) -> Option<u64> {
+    targets
+        .iter()
+        .filter(|t| t.state == "newer_elsewhere")
+        .flat_map(|t| [t.generation, t.key_seen])
+        .flatten()
+        .filter(|g| *g > live_generation)
+        .max()
+}
+
 /// Called periodically by the background monitor while the vault is unlocked.
-pub fn auto_sync(sh: &Shared) -> usize {
+/// Returns (backups written, newest generation seen elsewhere if the PC vault
+/// looks rolled back). Connected keys are always checked and pinned, even
+/// when automatic backups are off.
+pub fn auto_sync(sh: &Shared) -> (usize, Option<u64>) {
     let g = sh.lock_inner();
-    let Some(session) = g.session.as_ref() else { return 0 };
-    if !g.settings.auto_backup_usb && !g.settings.cloud_backup {
-        return 0;
-    }
-    run(session, &g.settings, &sh.vault_path(), true).1
+    let Some(session) = g.session.as_ref() else { return (0, None) };
+    let (targets, written) = run(session, &g.settings, true);
+    (written, newest_elsewhere(&targets, session.generation()))
 }
 
 #[derive(Serialize)]

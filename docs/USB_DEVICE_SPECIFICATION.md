@@ -29,8 +29,11 @@ Ordinary login needs exactly **one** active USB slot + passphrase. Any number of
 | 12 | 16 | vault_id |
 | 28 | 16 | slot_id |
 | 44 | 32 | X25519 private key (random) |
-| 76 | 20 | reserved (0) |
+| 76 | 8 | `seen_generation` (u64 BE): highest vault generation this key has seen — rollback pin (crypto spec §5.7) |
+| 84 | 12 | reserved (0) |
 | 96 | 32 | SHA-256 of bytes 0..96 (corruption check only) |
+
+Bytes 0..76 are the key's **identity** and never change after enrolment. The pin is rewritten atomically (temp + rename + read-back) whenever the vault generation passes it; it only ever rises.
 
 The file is **not** encrypted: encrypting it with the passphrase would add nothing (the passphrase is already the second factor in HPKE PSK mode) and would make the integrity check impossible without the passphrase. The checksum detects corruption/truncation only; it is not an authenticity mechanism.
 
@@ -52,8 +55,8 @@ Failure between 4 and 5 leaves an orphan key file that matches no slot — harml
 
 ## 5. Detection and removal locking
 
-- The unlocked session records the key file path and its SHA-256.
-- A watcher polls every **250 ms**: if the file is missing, unreadable, or its hash changed → `Session::lock()` (VEK zeroized) and the GUI returns to the lock screen.
+- The unlocked session records the key file path and the SHA-256 of its identity bytes (0..76), so pin updates are not mistaken for a swap.
+- A watcher polls every **250 ms**: if the file is missing, invalid, or its identity changed (confirmed by one re-check 60 ms later, to absorb the app's own atomic pin rewrite) → `Session::lock()` (VEK zeroized) and the GUI returns to the lock screen.
 - Phase 2.1: supplement polling with `WM_DEVICECHANGE` (`DBT_DEVICEREMOVECOMPLETE`) for sub-100 ms response; polling remains the fallback.
 
 ## 6. Integrity checks ("USB health")

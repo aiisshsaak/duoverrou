@@ -57,7 +57,7 @@ fn forged_key_file_with_valid_slot_id_is_rejected() {
     drop(s);
     let path = KeyFile::path_for(&env.usb1, &vid);
     let real = KeyFile::read(&path).unwrap();
-    let forged = KeyFile { vault_id: real.vault_id, slot_id: real.slot_id, role: real.role, sk: crate::crypto::random_key() };
+    let forged = KeyFile { vault_id: real.vault_id, slot_id: real.slot_id, role: real.role, sk: crate::crypto::random_key(), seen_generation: 0 };
     let fake_root = env.root.join("fake");
     forged.write_to_usb(&fake_root, false).unwrap();
     let r = LockedVault::open(&env.vault).unwrap().unlock_with_usb(&KeyFile::path_for(&fake_root, &vid), PW);

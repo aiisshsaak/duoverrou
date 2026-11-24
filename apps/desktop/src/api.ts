@@ -57,8 +57,14 @@ export interface Settings {
 export interface BackupTarget {
   kind: "usb" | "folder"; label: string; path: string; role: Role | null;
   state: "up_to_date" | "outdated" | "missing" | "newer_elsewhere" | "unavailable" | "excluded"; modified_at: number | null;
+  generation: number | null; key_seen: number | null;
 }
-export interface BackupStatus { settings: Settings; targets: BackupTarget[] }
+export interface BackupStatus { settings: Settings; targets: BackupTarget[]; live_generation: number; newest_elsewhere: number | null }
+export type IntegrityIssue =
+  | { kind: "rollback"; vault_generation: number; seen_generation: number }
+  | { kind: "contents_mismatch" };
+export interface BackupCopy { kind: "usb" | "folder"; label: string; file: string; generation: number; modified_at: number }
+export interface CopiesView { live_generation: number; copies: BackupCopy[] }
 export interface CloudSuggestion { name: string; path: string; kind: "cloud" | "p2p"; note: string | null }
 export interface EmailAddress { email: string; provider: string; accounts: [string, string][] }
 
@@ -67,8 +73,12 @@ export const api = {
   drives: () => invoke<Drive[]>("list_drives"),
   createVault: (passphrase: string, driveRoot: string, label: string) =>
     invoke<{ recovery_code: string }>("create_vault", { passphrase, driveRoot, label }),
-  unlockUsb: (driveRoot: string, passphrase: string) => invoke<void>("unlock_usb", { driveRoot, passphrase }),
-  unlockRecovery: (code: string) => invoke<void>("unlock_recovery", { code }),
+  unlockUsb: (driveRoot: string, passphrase: string, acceptIntegrity = false) =>
+    invoke<void>("unlock_usb", { driveRoot, passphrase, acceptIntegrity }),
+  unlockRecovery: (code: string, acceptIntegrity = false) => invoke<void>("unlock_recovery", { code, acceptIntegrity }),
+  backupCopies: () => invoke<CopiesView>("list_backup_copies"),
+  useBackupCopy: (file: string) => invoke<void>("use_backup_copy", { file }),
+  keepThisVault: (passphrase: string) => invoke<void>("keep_this_vault", { passphrase }),
   lock: () => invoke<void>("lock"),
   touch: () => invoke<void>("touch"),
   info: () => invoke<VaultInfo>("vault_info"),
@@ -102,10 +112,19 @@ export const api = {
   removeBackupFolder: (path: string) => invoke<Settings>("remove_backup_folder", { path }),
   restoreFromFolder: (path: string) => invoke<void>("restore_from_folder", { path }),
   onBackupsSynced: (cb: (n: number) => void): Promise<UnlistenFn> => listen<number>("backups-synced", (e) => cb(e.payload)),
+  onIntegrityAlert: (cb: (newest: number) => void): Promise<UnlistenFn> => listen<number>("integrity-alert", (e) => cb(e.payload)),
   onLocked: (cb: (reason: string) => void): Promise<UnlistenFn> => listen<string>("vault-locked", (e) => cb(e.payload)),
 };
 
+/** Integrity problems found at unlock come back as `INTEGRITY:{json}`. */
+export function integrityIssue(e: unknown): IntegrityIssue | null {
+  const s = typeof e === "string" ? e : e instanceof Error ? e.message : "";
+  if (!s.startsWith("INTEGRITY:")) return null;
+  try { return JSON.parse(s.slice("INTEGRITY:".length)) as IntegrityIssue; } catch { return null; }
+}
+
 export function errText(e: unknown): string {
+  if (integrityIssue(e)) return "This vault failed an integrity check.";
   const s = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

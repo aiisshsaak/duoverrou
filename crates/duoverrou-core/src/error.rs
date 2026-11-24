@@ -1,4 +1,29 @@
+use serde::Serialize;
 use thiserror::Error;
+
+/// Integrity problems found while unlocking. The vault *can* be opened, but
+/// only after the user has been told and has explicitly accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IntegrityIssue {
+    /// The vault file is older than a version this USB key has already seen:
+    /// it may have been replaced by an older copy (rollback).
+    Rollback { vault_generation: u64, seen_generation: u64 },
+    /// Encrypted records were removed, added or swapped outside DuoVerrou.
+    ContentsMismatch,
+}
+
+impl std::fmt::Display for IntegrityIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            IntegrityIssue::Rollback { vault_generation, seen_generation } => write!(
+                f,
+                "this vault file (version {vault_generation}) is older than one this USB key has already seen (version {seen_generation})"
+            ),
+            IntegrityIssue::ContentsMismatch => write!(f, "the vault's records were changed outside DuoVerrou"),
+        }
+    }
+}
 
 /// All errors surfaced by duoverrou-core.
 ///
@@ -35,6 +60,8 @@ pub enum VaultError {
     NotFound,
     #[error("a USB key for this vault already exists on that drive")]
     KeyFileExists,
+    #[error("integrity check failed: {0}")]
+    Integrity(IntegrityIssue),
     #[error("cryptographic operation failed")]
     Crypto,
     #[error("storage error: {0}")]

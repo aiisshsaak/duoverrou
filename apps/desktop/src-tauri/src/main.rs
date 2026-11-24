@@ -69,6 +69,9 @@ fn main() {
             commands::add_backup_folder,
             commands::remove_backup_folder,
             commands::restore_from_folder,
+            commands::keep_this_vault,
+            commands::list_backup_copies,
+            commands::use_backup_copy,
         ])
         .run(tauri::generate_context!())
         .expect("error while running DuoVerrou");

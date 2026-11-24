@@ -123,6 +123,25 @@ New salt, new `K_pw′`, re-seal VEK for every active USB slot using stored `pk`
 ### 5.5 Recovery-code unlock
 Decode Base32 code (with checksum) → `sk_rec` → HPKE Base open of the recovery slot → VEK → verify MAC. The UI then forces: set new passphrase (5.4), and recommends rotating the recovery code.
 
+### 5.6 Every change bumps the generation
+Every write (entry add/edit/delete, enrolment, revocation, rotation) goes through one transaction that: applies the change, increments `generation`, recomputes the header MAC, and rewrites the system record with `generation` and `contents`, where
+
+`contents = SHA-256("DUOVERROU/v1/contents" || for each record except the system record, in id order: len(id) || id || len(nonce) || nonce)`.
+
+Each write uses a fresh random nonce and the AEAD binds nonce to ciphertext, so `contents` changes whenever any record is added, removed or replaced. The system record is itself AEAD-protected under `K_rec`, so `contents` cannot be forged without the VEK. Updating `last_used_at` at unlock rewrites the system record without bumping the generation.
+
+### 5.7 Anti-rollback checks at unlock
+After the header MAC verifies and the system record decrypts:
+1. **Pin:** the USB key file stores `seen_generation` (USB spec §3). If `header.generation < seen_generation` → `Integrity(Rollback)`.
+2. **Binding:** `system.generation` must equal `header.generation` and `system.contents` must equal the recomputed commitment; otherwise → `Integrity(ContentsMismatch)`. This catches single-record rollbacks, deletions and swaps, including after a recovery-code unlock (no pin).
+3. A system record without `contents` (written by an older build) is accepted only while the key's pin is 0 and is then re-baselined.
+
+On an issue the unlock fails unless the caller passes `accept_integrity_issue` after showing the issue to the user. Acceptance raises `generation` to at least the pin, commits (+1), and records `keep_backups = (lo, hi]` (the skipped versions). Afterwards a backup file whose generation is above the live generation, or inside `keep_backups`, is **renamed to `*.kept-g<N>.dvbackup`, never overwritten**.
+
+After every unlock and every commit the current USB key's pin is raised to the live generation (never lowered). The desktop app also raises the pin of every other connected active key, and raises a **rollback alarm** whenever a connected key's pin or a reachable backup's generation is higher than the live vault (e.g. after a recovery-code unlock of a rolled-back file).
+
+**Limits.** The pin is not authenticated: someone holding the USB key can lower it, but that person already has one factor and could copy the whole stick. Rollback is only detected if a key or backup that saw the newer version is present; an attacker who replaces the vault file *and* every key/backup with older copies is not detected.
+
 ## 6. Randomness & nonces
 All keys, salts, ids and nonces come from the OS CSPRNG. Record nonces are random 192-bit (collision probability negligible at any realistic record count). HPKE handles its own ephemeral keys.
 

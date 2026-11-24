@@ -14,15 +14,20 @@ use duoverrou_core::generator::{self, GeneratorOptions};
 use duoverrou_core::keyfile::KeyFile;
 use duoverrou_core::usb::{self, KeyPresence, RemovableDrive};
 use duoverrou_core::vault::{AuthMethod, DeviceView, SecurityReport, VaultInfo};
-use duoverrou_core::{KdfPolicy, LockedVault, Role, Session, SlotStatus, VaultError};
+use duoverrou_core::{KdfPolicy, LockedVault, Role, Session, SlotStatus, UnlockOptions, VaultError};
 use zeroize::Zeroizing;
 
 use crate::state::{Settings, Shared};
 
 type R<T> = Result<T, String>;
 
+/// Integrity problems are passed to the UI as `INTEGRITY:{json}` so it can
+/// explain them and ask for consent; every other error is plain text.
 fn msg(e: VaultError) -> String {
-    e.to_string()
+    match &e {
+        VaultError::Integrity(i) => format!("INTEGRITY:{}", serde_json::to_string(i).unwrap_or_default()),
+        _ => e.to_string(),
+    }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
@@ -212,26 +217,28 @@ pub async fn create_vault(app: AppHandle, state: State<'_, Shared>, passphrase: 
 }
 
 #[tauri::command]
-pub async fn unlock_usb(app: AppHandle, state: State<'_, Shared>, drive_root: String, passphrase: String) -> R<()> {
+pub async fn unlock_usb(app: AppHandle, state: State<'_, Shared>, drive_root: String, passphrase: String, accept_integrity: Option<bool>) -> R<()> {
     let sh = state.inner().clone();
     let passphrase = Zeroizing::new(passphrase);
     blocking(move || {
         let root = resolve_drive(&drive_root)?;
         let lv = LockedVault::open(&sh.vault_path()).map_err(msg)?;
         let key = KeyFile::path_for(&root, &lv.vault_id());
-        let session = lv.unlock_with_usb(&key, &passphrase).map_err(msg)?;
+        let opts = UnlockOptions { accept_integrity_issue: accept_integrity.unwrap_or(false) };
+        let session = lv.unlock_with_usb_opts(&key, &passphrase, opts).map_err(msg)?;
         install_session(&sh, &app, session)
     })
     .await
 }
 
 #[tauri::command]
-pub async fn unlock_recovery(app: AppHandle, state: State<'_, Shared>, code: String) -> R<()> {
+pub async fn unlock_recovery(app: AppHandle, state: State<'_, Shared>, code: String, accept_integrity: Option<bool>) -> R<()> {
     let sh = state.inner().clone();
     let code = Zeroizing::new(code);
     blocking(move || {
         let lv = LockedVault::open(&sh.vault_path()).map_err(msg)?;
-        let session = lv.unlock_with_recovery_code(&code).map_err(msg)?;
+        let opts = UnlockOptions { accept_integrity_issue: accept_integrity.unwrap_or(false) };
+        let session = lv.unlock_with_recovery_code_opts(&code, opts).map_err(msg)?;
         install_session(&sh, &app, session)
     })
     .await
@@ -487,6 +494,7 @@ pub struct SecurityOverview {
 
 #[tauri::command]
 pub fn security_report(state: State<'_, Shared>) -> R<SecurityOverview> {
+    let settings = state.lock_inner().settings.clone();
     with_session(&state, |s| {
         let report = s.security_report()?;
         let info = s.info()?;
@@ -496,6 +504,15 @@ pub fn security_report(state: State<'_, Shared>) -> R<SecurityOverview> {
         let now = duoverrou_core::vault::now();
         let rec_age = now.saturating_sub(info.recovery_code_created_at) / 86_400;
         let mut w = Vec::new();
+        let (targets, _) = crate::backup_sync::run(s, &settings, false);
+        if let Some(g) = crate::backup_sync::newest_elsewhere(&targets, s.generation()) {
+            w.push(Warning {
+                level: "critical",
+                title: "A newer copy of your vault exists".into(),
+                detail: format!("A backup or USB key has seen version {g}, but this PC has version {}. This PC's vault may have been replaced with an older copy. Backups holding the newer version are not overwritten. Choose what to keep in Backup & recovery.", s.generation()),
+                page: "backups",
+            });
+        }
         if info.unlocked_with == "recovery_code" {
             w.push(Warning { level: "critical", title: "Unlocked with the recovery code".into(), detail: "Set a new master passphrase, then replace your recovery code.".into(), page: "backups" });
         }
@@ -701,6 +718,9 @@ mod tests {
 pub struct BackupStatus {
     settings: Settings,
     targets: Vec<crate::backup_sync::Target>,
+    live_generation: u64,
+    /// Set when a backup or key has seen a newer version than this PC's vault.
+    newest_elsewhere: Option<u64>,
 }
 
 #[tauri::command]
@@ -709,8 +729,9 @@ pub async fn backup_status(state: State<'_, Shared>) -> R<BackupStatus> {
     blocking(move || {
         let g = sh.lock_inner();
         let s = g.session.as_ref().ok_or("LOCKED")?;
-        let (targets, _) = crate::backup_sync::run(s, &g.settings, &sh.vault_path(), false);
-        Ok(BackupStatus { settings: g.settings.clone(), targets })
+        let (targets, _) = crate::backup_sync::run(s, &g.settings, false);
+        let newest_elsewhere = crate::backup_sync::newest_elsewhere(&targets, s.generation());
+        Ok(BackupStatus { settings: g.settings.clone(), targets, live_generation: s.generation(), newest_elsewhere })
     })
     .await
 }
@@ -722,7 +743,7 @@ pub async fn sync_backups_now(state: State<'_, Shared>) -> R<usize> {
         let mut g = sh.lock_inner();
         g.last_activity = Instant::now();
         let s = g.session.as_ref().ok_or("LOCKED")?;
-        Ok(crate::backup_sync::run(s, &g.settings, &sh.vault_path(), true).1)
+        Ok(crate::backup_sync::run(s, &g.settings, true).1)
     })
     .await
 }
@@ -762,7 +783,7 @@ pub async fn add_backup_folder(state: State<'_, Shared>, path: String) -> R<Sett
         sh.save_settings(&s).map_err(|e| e.to_string())?;
         g.settings = s.clone();
         if let Some(session) = g.session.as_ref() {
-            crate::backup_sync::run(session, &s, &sh.vault_path(), true);
+            crate::backup_sync::run(session, &s, true);
         }
         Ok(s)
     })
@@ -790,9 +811,111 @@ pub async fn restore_from_folder(state: State<'_, Shared>, path: String) -> R<()
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "dvbackup"))
-            .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+            .filter_map(|p| duoverrou_core::inspect_backup(&p).ok().map(|i| (i.generation, i.modified_at, p)))
+            .max_by_key(|(g, m, _)| (*g, *m)) // newest version first, then newest file
+            .map(|(_, _, p)| p)
             .ok_or("No DuoVerrou backup was found in that folder.")?;
         duoverrou_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
+        Ok(())
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ rollback alarm
+
+/// The user decides this PC's vault is the one to keep, although a newer
+/// version was seen elsewhere. Newer backups are moved aside (kept), never
+/// overwritten, and backups then resume.
+#[tauri::command]
+pub async fn keep_this_vault(state: State<'_, Shared>, passphrase: String) -> R<()> {
+    let sh = state.inner().clone();
+    let passphrase = Zeroizing::new(passphrase);
+    blocking(move || {
+        let mut g = sh.lock_inner();
+        g.last_activity = Instant::now();
+        let settings = g.settings.clone();
+        let s = g.session.as_mut().ok_or("LOCKED")?;
+        s.verify_passphrase(&passphrase).map_err(msg)?;
+        let (targets, _) = crate::backup_sync::run(s, &settings, false);
+        let Some(newest) = crate::backup_sync::newest_elsewhere(&targets, s.generation()) else { return Ok(()) };
+        s.adopt_as_latest(newest).map_err(msg)?;
+        crate::backup_sync::run(s, &settings, true);
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Serialize, Clone)]
+pub struct BackupCopy {
+    kind: &'static str, // "usb" | "folder"
+    label: String,
+    /// Full path of the .dvbackup file.
+    file: String,
+    generation: u64,
+    modified_at: u64,
+}
+
+#[derive(Serialize)]
+pub struct CopiesView {
+    live_generation: u64,
+    copies: Vec<BackupCopy>,
+}
+
+/// Every readable backup of this PC's vault on connected drives and in the
+/// configured backup folders. Works while locked: only public headers are read.
+fn backup_copies(sh: &Shared) -> R<CopiesView> {
+    let lv = LockedVault::open(&sh.vault_path()).map_err(msg)?;
+    let vid = lv.vault_id();
+    let live_generation = lv.header().generation;
+    let mut files: Vec<(&'static str, String, PathBuf)> = Vec::new();
+    for (d, _) in discovered_drives() {
+        let label = if d.label.is_empty() { d.root.to_string_lossy().to_string() } else { format!("{} ({})", d.label, d.root.to_string_lossy()) };
+        files.push(("usb", label, KeyFile::backup_path_for(&d.root, &vid)));
+    }
+    for folder in sh.lock_inner().settings.backup_folders.clone() {
+        let dir = PathBuf::from(&folder);
+        let label = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(folder);
+        files.push(("folder", label, dir.join(Session::folder_backup_name(&vid))));
+    }
+    let copies = files
+        .into_iter()
+        .filter_map(|(kind, label, file)| {
+            let info = duoverrou_core::inspect_backup(&file).ok()?;
+            (info.vault_id == hex_id(&vid)).then(|| BackupCopy {
+                kind,
+                label,
+                file: file.to_string_lossy().to_string(),
+                generation: info.generation,
+                modified_at: info.modified_at,
+            })
+        })
+        .collect();
+    Ok(CopiesView { live_generation, copies })
+}
+
+#[tauri::command]
+pub async fn list_backup_copies(state: State<'_, Shared>) -> R<CopiesView> {
+    let sh = state.inner().clone();
+    blocking(move || backup_copies(&sh)).await
+}
+
+/// Replace this PC's vault with one of the backup copies (normally a newer
+/// one). The current vault file is kept as `vault.replaced-<time>.dvdb` in
+/// the data folder. Locks the app first; the user then unlocks the copy.
+#[tauri::command]
+pub async fn use_backup_copy(app: AppHandle, state: State<'_, Shared>, file: String) -> R<()> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        // Only a copy the backend itself found is accepted.
+        let copy = backup_copies(&sh)?.copies.into_iter().find(|c| c.file == file).ok_or("That backup is no longer available.")?;
+        sh.lock_now(Some(&app), "replaced_with_copy");
+        let live = sh.vault_path();
+        let aside = sh.data_dir.join(format!("vault.replaced-{}.dvdb", duoverrou_core::vault::now()));
+        std::fs::rename(&live, &aside).map_err(|e| e.to_string())?;
+        if let Err(e) = duoverrou_core::restore_backup(std::path::Path::new(&copy.file), &live) {
+            let _ = std::fs::rename(&aside, &live); // put the original back
+            return Err(msg(e));
+        }
         Ok(())
     })
     .await

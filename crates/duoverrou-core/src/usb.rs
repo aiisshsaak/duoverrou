@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::crypto::sha256;
 use crate::error::Result;
-use crate::keyfile::{KeyFile, KEY_DIR, KEY_EXT};
+use crate::keyfile::{KeyFile, IDENTITY_LEN, KEY_DIR, KEY_EXT};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RemovableDrive {
@@ -107,19 +107,21 @@ impl KeyPresence {
     pub fn capture(path: &Path) -> Result<Self> {
         let bytes = zeroize::Zeroizing::new(std::fs::read(path)?);
         KeyFile::decode(&bytes)?;
-        Ok(KeyPresence { path: path.to_path_buf(), digest: sha256(&bytes) })
+        Ok(KeyPresence { path: path.to_path_buf(), digest: sha256(&bytes[..IDENTITY_LEN]) })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// True if the key file is still present and byte-identical.
+    /// True if the key file is still present, valid, and has the same
+    /// identity (the rollback pin is allowed to change).
     pub fn is_intact(&self) -> bool {
         match std::fs::read(&self.path) {
             Ok(bytes) => {
                 let bytes = zeroize::Zeroizing::new(bytes);
-                crate::crypto::ct_eq(&sha256(&bytes), &self.digest)
+                KeyFile::decode(&bytes).is_ok()
+                    && crate::crypto::ct_eq(&sha256(&bytes[..IDENTITY_LEN]), &self.digest)
             }
             Err(_) => false,
         }
@@ -143,7 +145,12 @@ where
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        if !presence.is_intact() {
+        // One quick re-check absorbs the instant during which the app itself
+        // atomically rewrites the key file to raise its rollback pin.
+        if !presence.is_intact() && {
+            std::thread::sleep(Duration::from_millis(60));
+            !presence.is_intact()
+        } {
             if !stop.load(Ordering::SeqCst) {
                 on_removed();
             }

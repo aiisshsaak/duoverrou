@@ -98,3 +98,11 @@ Not yet done: real USB hardware, a release build, the Windows lock / sleep trigg
 - The backup file contains no plaintext passphrase.
 - Parser unit tests cover labels, `~` paths, XML entities, folder types and malformed input.
 - **Not tested:** a real Syncthing install syncing between two devices.
+
+**2026-11-24: rollback protection** (dev build, simulated drives, synthetic data):
+- Created a vault on KeyA, enrolled KeyB as backup, saved a copy of `vault.dvdb` (version 2), then added 12 synthetic accounts (version 14; both keys pinned at 14).
+- Replaced `vault.dvdb` with the old copy and unlocked with KeyA. The app showed **"This vault is older than expected"** (key saw version 14, PC has version 2) and offered KeyB's backup as a newer copy. "Use this copy" switched files (the old one was kept as `vault.replaced-<time>.dvdb`); unlocking showed all 12 accounts.
+- Rolled back again and unlocked with the **recovery code** (no pin). The red alarm **"A newer copy of your vault exists"** appeared on every page, and KeyB's version-14 backup was not overwritten.
+- "Switch to the newer copy…" listed KeyB. "Keep this PC's version" (passphrase) cleared the alarm. The version-14 backup was renamed to `*.kept-g14.dvbackup`, a new version-15 backup was written, and the KeyA pin rose to 15.
+- Bug found and fixed: the dashboard's warning card stayed stale after "Keep"; the page now reloads after a decision.
+- **Not tested on real hardware:** pin rewrites on a physical FAT32/exFAT stick during the 250 ms removal watch (covered by `pin_only_rises_and_does_not_trip_the_removal_watcher` on a normal filesystem).
