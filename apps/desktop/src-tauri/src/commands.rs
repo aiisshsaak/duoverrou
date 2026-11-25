@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use duoverrou_core::entry::{Classification, EntryInput, EntrySummary};
 use duoverrou_core::generator::{self, GeneratorOptions};
 use duoverrou_core::keyfile::KeyFile;
@@ -173,8 +173,20 @@ fn install_session(sh: &Shared, app: &AppHandle, session: Session) -> R<()> {
         old.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     g.session = Some(session);
+    g.breaches = None;
     g.last_activity = Instant::now();
     g.last_reauth = Some(Instant::now());
+    let check = g.settings.breach_check;
+    drop(g);
+    if check {
+        // Opt-in leak check in the background; the UI refreshes on the event.
+        let (sh2, app2) = (sh.clone(), app.clone());
+        std::thread::spawn(move || {
+            if let Ok(st) = crate::breach::check_all(&sh2) {
+                let _ = app2.emit("breaches-checked", st.breached.len());
+            }
+        });
+    }
     Ok(())
 }
 
@@ -494,7 +506,10 @@ pub struct SecurityOverview {
 
 #[tauri::command]
 pub fn security_report(state: State<'_, Shared>) -> R<SecurityOverview> {
-    let settings = state.lock_inner().settings.clone();
+    let (settings, breaches) = {
+        let g = state.lock_inner();
+        (g.settings.clone(), g.breaches.clone())
+    };
     with_session(&state, |s| {
         let report = s.security_report()?;
         let info = s.info()?;
@@ -527,6 +542,13 @@ pub fn security_report(state: State<'_, Shared>) -> R<SecurityOverview> {
         }
         if report.weak > 0 {
             w.push(Warning { level: "high", title: format!("{} weak password(s)", report.weak), detail: "Replace them with generated passwords.".into(), page: "vault" });
+        }
+        let breached = match &breaches {
+            Some(r) => crate::breach::breached_now(r, &crate::breach::current_hashes(s)?).len(),
+            None => 0,
+        };
+        if breached > 0 {
+            w.push(Warning { level: "critical", title: format!("{breached} password(s) found in data breaches"), detail: "These passwords are known to attackers. Change them now, starting with your most important accounts.".into(), page: "vault" });
         }
         if report.reused > 0 {
             w.push(Warning { level: "high", title: format!("{} account(s) share a password", report.reused), detail: "One breach would expose all of them.".into(), page: "vault" });
@@ -617,11 +639,44 @@ pub fn set_settings(state: State<'_, Shared>, settings: Settings) -> R<Settings>
     Ok(s)
 }
 
+// ------------------------------------------------------------------ leaked-password check
+
+#[tauri::command]
+pub fn breach_status(state: State<'_, Shared>) -> R<crate::breach::BreachStatus> {
+    crate::breach::status(&state)
+}
+
+#[tauri::command]
+pub async fn check_breaches(state: State<'_, Shared>) -> R<crate::breach::BreachStatus> {
+    let sh = state.inner().clone();
+    blocking(move || crate::breach::check_all(&sh)).await
+}
+
+/// Check one password typed in the editor (only when the user turned it on).
+#[tauri::command]
+pub async fn check_password_breach(state: State<'_, Shared>, password: String) -> R<u64> {
+    let password = Zeroizing::new(password);
+    {
+        let g = state.lock_inner();
+        if !g.settings.breach_check {
+            return Err("The leak check is turned off.".into());
+        }
+        if g.session.is_none() {
+            return Err("The vault is locked.".into());
+        }
+    }
+    blocking(move || crate::breach::count_for(&password)).await
+}
+
 // ------------------------------------------------------------------ synthetic data & email
 
 /// Adds clearly synthetic demo entries (fake credentials, example addresses).
+/// Development builds only: the shipped app never creates fake accounts.
 #[tauri::command]
 pub fn load_sample_entries(state: State<'_, Shared>) -> R<usize> {
+    if !cfg!(debug_assertions) {
+        return Err("Demo data is not available in this version.".into());
+    }
     let gen = |n: usize| generator::generate_password(&GeneratorOptions { length: n, ..Default::default() }).to_string();
     let shared = "Synthetic-Reused-42!".to_string();
     let rows: Vec<(&str, &str, &str, &str, String, &str, Classification, bool)> = vec![
@@ -750,7 +805,7 @@ pub async fn sync_backups_now(state: State<'_, Shared>) -> R<usize> {
 
 #[tauri::command]
 pub fn syncthing_installed() -> bool {
-    crate::backup_sync::syncthing_installed()
+    crate::p2p::exe_path().is_some() || crate::backup_sync::syncthing_installed()
 }
 
 #[tauri::command]
@@ -798,6 +853,99 @@ pub fn remove_backup_folder(state: State<'_, Shared>, path: String) -> R<Setting
     state.save_settings(&s).map_err(|e| e.to_string())?;
     g.settings = s.clone();
     Ok(s)
+}
+
+// ------------------------------------------------------------------ device sync (bundled Syncthing)
+
+/// Pairing changes who receives your backups, so once a vault exists they
+/// need it unlocked. Before a vault exists (restoring on a new PC) they are
+/// allowed, since there is nothing on this PC to protect yet.
+fn may_change_sync(sh: &Shared) -> R<()> {
+    if sh.vault_path().exists() && sh.lock_inner().session.is_none() {
+        return Err("Unlock your vault first.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sync_status(state: State<'_, Shared>) -> R<crate::p2p::SyncView> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        let enabled = sh.lock_inner().settings.p2p_sync;
+        Ok(crate::p2p::view(&sh.data_dir, enabled))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_enable(state: State<'_, Shared>, on: bool) -> R<crate::p2p::SyncView> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        may_change_sync(&sh)?;
+        let folder = crate::p2p::folder_path(&sh.data_dir).to_string_lossy().to_string();
+        if on {
+            crate::p2p::start(&sh.data_dir)?;
+            crate::p2p::set_autostart(&sh.data_dir, true)?;
+        } else {
+            crate::p2p::stop(&sh.data_dir);
+            crate::p2p::set_autostart(&sh.data_dir, false)?;
+        }
+        let mut g = sh.lock_inner();
+        let mut s = g.settings.clone();
+        s.p2p_sync = on;
+        if on {
+            if !s.backup_folders.iter().any(|f| f.eq_ignore_ascii_case(&folder)) {
+                if s.backup_folders.len() >= crate::backup_sync::MAX_FOLDERS {
+                    return Err("You already use 5 backup folders. Remove one first.".into());
+                }
+                s.backup_folders.push(folder);
+            }
+            s.cloud_backup = true;
+        } else {
+            s.backup_folders.retain(|f| !f.eq_ignore_ascii_case(&folder));
+        }
+        sh.save_settings(&s).map_err(|e| e.to_string())?;
+        g.settings = s.clone();
+        if let Some(session) = g.session.as_ref() {
+            crate::backup_sync::run(session, &s, true);
+        }
+        drop(g);
+        Ok(crate::p2p::view(&sh.data_dir, on))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_add_device(state: State<'_, Shared>, id: String, name: String) -> R<crate::p2p::SyncView> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        may_change_sync(&sh)?;
+        crate::p2p::add_device(&sh.data_dir, &id, &name)?;
+        Ok(crate::p2p::view(&sh.data_dir, true))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_remove_device(state: State<'_, Shared>, id: String) -> R<crate::p2p::SyncView> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        may_change_sync(&sh)?;
+        crate::p2p::remove_device(&sh.data_dir, &id)?;
+        Ok(crate::p2p::view(&sh.data_dir, true))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_dismiss_pending(state: State<'_, Shared>, id: String) -> R<crate::p2p::SyncView> {
+    let sh = state.inner().clone();
+    blocking(move || {
+        may_change_sync(&sh)?;
+        crate::p2p::dismiss_pending(&sh.data_dir, &id)?;
+        Ok(crate::p2p::view(&sh.data_dir, true))
+    })
+    .await
 }
 
 /// Restore on a clean PC from a backup folder (e.g. OneDrive). Picks the most

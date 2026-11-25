@@ -26,7 +26,9 @@ Stated plainly so that nobody relies on a protection DuoVerrou does not provide.
 ## Product
 
 11. No clipboard copy and no browser autofill yet: until the Phase 3 extension, passwords are revealed and typed manually.
-12. Passphrase generator, import/export, sync, email OAuth, aliases and passkeys are not implemented (shown as Prototype or Planned in the GUI).
+12. Passphrase generator, import/export, full vault sync, email OAuth, aliases and passkeys are not implemented (shown as Coming soon or Planned in the GUI). Device sync covers encrypted backups only.
 13. Password strength is a conservative heuristic, not zxcvbn.
 14. Removable-drive discovery is Windows-only; macOS/Linux enumeration is pending.
 15. Unsigned development builds; code signing and update signing are Phase 6.
+16. **Leak check:** off by default; when on, api.pwnedpasswords.com learns that this IP asked about some 5-character hash prefixes (not which password). It only finds passwords already in its list.
+17. **Bundled Syncthing** is only as up to date as the DuoVerrou release that shipped it, and while sync is on it listens on the network (Windows may ask to allow it through the firewall). Syncthing's public discovery and relay servers see device IDs and IP addresses, never file contents. Uninstalling DuoVerrou does not remove the sign-in entry unless sync was turned off first. The sign-in start does not re-check the binary's hash (the in-app start does).

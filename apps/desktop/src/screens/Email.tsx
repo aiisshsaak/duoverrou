@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type EmailAddress } from "../api";
 import { Icon, MaturityTag, ProtoBanner } from "../components/ui";
-import { SYNTHETIC_ALIASES, SYNTHETIC_INBOXES } from "../prototypeData";
 
 export function EmailScreen() {
   const [emails, setEmails] = useState<EmailAddress[]>([]);
@@ -35,19 +34,12 @@ export function EmailScreen() {
         </div>
       </div>
 
-      <ProtoBanner>Inbox connections (OAuth) and alias management are not connected yet. DuoVerrou will never ask for your email password: Gmail and Outlook will be linked through their official OAuth sign-in, with tokens stored encrypted in your vault (Phase 4).</ProtoBanner>
+      <ProtoBanner>Coming later: inbox connections (OAuth) and alias management are not connected yet. DuoVerrou will never ask for your email password: Gmail and Outlook will be linked through their official OAuth sign-in, with tokens stored encrypted in your vault (Phase 4).</ProtoBanner>
 
       <div className="grid g2">
         <div className="card">
           <div className="row" style={{ marginBottom: 12 }}><h3 style={{ margin: 0 }}>Connected inboxes</h3><MaturityTag m="proto" /></div>
-          <div className="list">
-            {SYNTHETIC_INBOXES.map((i) => (
-              <div key={i.email} className="list-row">
-                <span className={`dot ${i.status === "connected" ? "ok" : "warn"}`} />
-                <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{i.email}</div><div className="small muted">{i.provider} · {i.category} · {i.note}</div></div>
-              </div>
-            ))}
-          </div>
+          <p className="small muted">No inbox is connected. Connecting Gmail or Outlook is not available yet.</p>
           <div className="row" style={{ marginTop: 12 }}>
             <button className="btn" disabled title="Phase 4">Connect Gmail</button>
             <button className="btn" disabled title="Phase 4">Connect Outlook</button>
@@ -55,10 +47,7 @@ export function EmailScreen() {
         </div>
         <div className="card">
           <div className="row" style={{ marginBottom: 12 }}><h3 style={{ margin: 0 }}>Email aliases</h3><MaturityTag m="proto" /></div>
-          <table className="t small">
-            <thead><tr><th>Alias</th><th>Used by</th><th>Status</th></tr></thead>
-            <tbody>{SYNTHETIC_ALIASES.map((a) => <tr key={a.alias}><td className="mono">{a.alias}</td><td>{a.site}</td><td>{a.enabled ? <span className="tag live">Forwarding</span> : <span className="tag neutral">Disabled</span>}</td></tr>)}</tbody>
-          </table>
+          <p className="small muted">No aliases yet.</p>
           <p className="small muted" style={{ marginBottom: 0 }}>Aliases require a real alias provider (e.g. SimpleLogin, addy.io, Fastmail masked email). DuoVerrou will integrate their documented APIs; it cannot create aliases on its own.</p>
           <button className="btn" disabled style={{ marginTop: 10 }} title="Phase 4">Create alias</button>
         </div>

@@ -6,6 +6,7 @@ const FEATURES: [string, Maturity | "planned", string][] = [
   ["Encrypted vault, USB keys, recovery", "live", "Phase 1"],
   ["Auto-lock: USB removal, inactivity, Windows lock, sleep, exit", "live", "Phase 2"],
   ["Password generator, weak / reused detection", "live", "Phase 2"],
+  ["Leaked password check (optional)", "live", "Phase 2"],
   ["Email addresses used by accounts", "live", "Phase 4"],
   ["Gmail / Outlook OAuth, aliases", "proto", "Phase 4"],
   ["Passkeys (WebAuthn / FIDO2)", "proto", "Phase 4"],
@@ -51,6 +52,17 @@ export function SettingsScreen() {
           <h3>Master passphrase</h3>
           <p className="small muted">Changing it re-protects every USB key (they don't need to be inserted) and rotates the vault key.</p>
           <button className="btn" onClick={() => setChanging(true)}><Icon name="key" size={15} />Change passphrase</button>
+        </div>
+        <div className="card">
+          <h3>Leaked password check</h3>
+          <div className="list-row" style={{ padding: 0 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 550 }}>Warn me if a password appears in a data breach</div>
+              <div className="small muted">Uses the free “Have I Been Pwned” list. Your passwords never leave this PC: only the first 5 characters of a scrambled code (SHA-1 hash) are sent, shared by hundreds of other passwords. No account names or emails are sent.</div>
+            </div>
+            <Switch checked={s.breach_check} onChange={async (v) => { await save({ ...s, breach_check: v }); if (v) api.checkBreaches().then((r) => toast(r.breached.length ? `${r.breached.length} password(s) found in data breaches. See Security Center.` : "No stored password was found in known data breaches.", r.breached.length ? "bad" : "ok")).catch((e) => toast(errText(e), "bad")); }} />
+          </div>
+          <p className="small muted" style={{ marginBottom: 0 }}>Off by default. This is the only DuoVerrou feature that uses the internet (api.pwnedpasswords.com).</p>
         </div>
         <div className="card">
           <h3>Vault</h3>

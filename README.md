@@ -18,12 +18,14 @@ Email identities and passkeys exist as clearly marked prototype screens.
 
 | Area | Status |
 |---|---|
-| Crypto core, USB keys, revocation, recovery, backups | ✅ Live — 49 automated tests (46 core security + 3 desktop), incl. anti-rollback |
+| Crypto core, USB keys, revocation, recovery, backups | ✅ Live — 55 automated tests (46 core security + 9 desktop), incl. anti-rollback, plus 3 network tests run on demand |
 | Desktop GUI (Tauri + React): onboarding, unlock, dashboard, vault, USB devices, security center, backups, settings | ✅ Live (dev build; real-hardware test pending) |
 | Auto-lock: USB removal, inactivity, Windows lock, sleep, exit, manual | ✅ Live |
 | Email identities | 🟨 Partial (address overview live; OAuth/aliases prototype) |
-| Passkeys | 🟧 Prototype UI |
-| Browser extension, import/export, sync | ⏳ Planned ([roadmap](docs/DEVELOPMENT_ROADMAP.md)) |
+| Leaked-password check (Have I Been Pwned, opt-in, k-anonymity) | ✅ Live |
+| Device-to-device backup sync (bundled Syncthing, opt-in) | ✅ Live (tested between two instances on one PC) |
+| Passkeys | 🟧 Coming soon |
+| Browser extension, import/export, full vault sync | ⏳ Planned ([roadmap](docs/DEVELOPMENT_ROADMAP.md)) |
 
 ## Repository layout
 
@@ -42,6 +44,11 @@ Prerequisites: Rust stable (MSVC), Node 20+, WebView2 (built into Windows 11).
 
 ```powershell
 cargo test --workspace
+```
+Fetch the bundled Syncthing once (pinned version, hash-verified; not stored in git):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/fetch-syncthing.ps1
 ```
 ```powershell
 cd apps/desktop; npm ci; npx tauri dev

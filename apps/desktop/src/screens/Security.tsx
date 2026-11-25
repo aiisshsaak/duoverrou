@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type SecurityOverview } from "../api";
-import { Icon } from "../components/ui";
+import { api, errText, fmtAgo, type BreachStatus, type SecurityOverview } from "../api";
+import { Icon, Spinner, useToast } from "../components/ui";
 import type { Page } from "../App";
 
 const PROTECTED = [
@@ -20,7 +20,16 @@ const NOT_PROTECTED = [
 
 export function SecurityScreen({ go }: { go: (p: Page) => void }) {
   const [s, setS] = useState<SecurityOverview | null>(null);
-  useEffect(() => { api.security().then(setS).catch(() => {}); }, []);
+  const [b, setB] = useState<BreachStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const toast = useToast();
+  const load = () => { api.security().then(setS).catch(() => {}); api.breachStatus().then(setB).catch(() => {}); };
+  useEffect(() => { load(); const u = api.onBreachesChecked(() => load()); return () => { u.then((f) => f()); }; }, []);
+  const checkNow = async () => {
+    setChecking(true);
+    try { const r = await api.checkBreaches(); setB(r); api.security().then(setS).catch(() => {}); toast(r.breached.length ? `${r.breached.length} password(s) found in data breaches.` : "No stored password was found in known data breaches.", r.breached.length ? "bad" : "ok"); }
+    catch (e) { toast(errText(e), "bad"); } finally { setChecking(false); }
+  };
   if (!s) return <div className="page" />;
   const color = s.score >= 80 ? "var(--ok)" : s.score >= 55 ? "var(--warn)" : "var(--bad)";
   const C = 2 * Math.PI * 52;
@@ -41,6 +50,21 @@ export function SecurityScreen({ go }: { go: (p: Page) => void }) {
             <div key={l as string} className="card stat"><div className="v" style={{ color: (v as number) > 0 ? "var(--bad)" : "var(--ok)" }}>{v}</div><div className="l">{l} passwords</div></div>
           ))}
         </div>
+      </div>
+
+      <div className="card row" style={{ marginBottom: 14, gap: 14 }}>
+        <Icon name="shield" size={22} />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 650 }}>Leaked passwords</div>
+          <div className="small muted">
+            {!b?.enabled ? "Off. Turn it on in Settings to be warned when a stored password appears in a known data breach."
+              : b.checked_at === null ? "Not checked yet since unlocking."
+              : b.breached.length ? `${b.breached.length} password(s) found in data breaches · checked ${fmtAgo(b.checked_at)}`
+              : `None of your passwords were found in known breaches · checked ${fmtAgo(b.checked_at)}`}
+          </div>
+        </div>
+        {b?.enabled ? <button className="btn" disabled={checking} onClick={checkNow}>{checking ? <><Spinner /> Checking…</> : <><Icon name="refresh" size={15} />Check now</>}</button>
+          : <button className="btn" onClick={() => go("settings" as Page)}>Open Settings</button>}
       </div>
 
       <div className="card" style={{ marginBottom: 14 }}>

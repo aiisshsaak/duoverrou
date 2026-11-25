@@ -32,7 +32,16 @@ Dev only: proptest 1.12.0, tempfile 3.27.0.
 | vite / @vitejs/plugin-react | 8.3.8 / 6.3.0 | Build (dev only) |
 | typescript | 7.0.2 | Type checking (dev only) |
 
-No UI component library, icon font or web font is loaded; all icons are inline SVG. No analytics or telemetry dependencies exist.
+| sha1 | 0.11.0 | SHA-1 for the opt-in leak check (Have I Been Pwned range API format only; never used for security) |
+| ureq | 3.5.2 (rustls, ring, webpki-roots) | HTTPS to api.pwnedpasswords.com; plain HTTP to the bundled Syncthing on 127.0.0.1 |
+
+### Bundled third-party binary
+
+| Component | Version | Licence | Source & verification |
+|---|---|---|---|
+| Syncthing (`syncthing.exe`, windows-amd64) | v2.1.7 | MPL-2.0 (licence and authors shipped in `licenses/`) | Official GitHub release. `sha256sum.txt.asc` verified with the Syncthing release key (FBA2 E162 F2F4 4657 B38F 0309 E566 5F9B D597 0C47). Zip SHA-256 `3ce7da77…4172ecfe1`, exe SHA-256 `cd9aea20…6ca7891`, pinned in `scripts/fetch-syncthing.ps1` and re-checked by the app before every launch. Not committed to git. Source: https://github.com/syncthing/syncthing/tree/v2.1.7 |
+
+No UI component library, icon font or web font is loaded; all icons are inline SVG. No analytics or telemetry dependencies exist. Syncthing usage reporting and crash reporting are switched off by DuoVerrou.
 
 ## Policy
 - New crypto-path dependencies require a decision-log entry.

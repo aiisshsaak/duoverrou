@@ -1,12 +1,25 @@
 # DuoVerrou — Decentralized Backup & Sync
 
-## 1. Today (implemented): Syncthing folders
+## 1. Today (implemented): Syncthing built into DuoVerrou
+
+The installer ships the official Syncthing release (pinned version, signature-verified at build time, SHA-256 re-checked before every launch). Nothing has to be installed separately.
+
+- **Opt-in:** *Backups → Sync backups between my devices*. Off until the user turns it on, because it opens network connections.
+- **Private instance:** its own home folder (`<data dir>\syncthing`), its own random loopback-only GUI port and API key, separate from any Syncthing the user runs. DuoVerrou drives it through the local REST API only.
+- **Settings applied:** no usage reports, no crash reports, no self-upgrade (Syncthing updates arrive with DuoVerrou updates), no browser.
+- **Shared folder:** `DuoVerrou Backups` (`<data dir>\Synced backups`), send/receive with simple versioning (last 10 versions), added automatically as a backup folder.
+- **Background:** keeps running after DuoVerrou closes, and starts at Windows sign-in (`HKCU\…\Run\DuoVerrou Sync`). Turning sync off stops it and removes the entry.
+- **Pairing:** the app shows this PC's device ID and QR code; the user adds the other device's ID, or accepts a device asking to connect. Once a vault exists, pairing changes need the vault unlocked. Before a vault exists (restoring a new PC) they are allowed.
+- **Restore on a new PC:** *Restore → From another of my devices*: turn on sync, pair, wait for the backup, *Restore from the synced backup*.
+- **Tested:** two private instances on one PC pair and sync a synthetic backup file (`two_instances_pair_and_sync_a_backup`, ignored by default). Not tested: a phone, two physical PCs, networks behind NAT.
+
+## 1b. Also supported: your own Syncthing folders
 
 DuoVerrou writes its encrypted backup (`DUOVERROU-<vault-id>.dvbackup`) into a folder that **Syncthing** keeps in sync between the user's own devices: device-to-device, with no DuoVerrou server and no account.
 
 - **Detection:** DuoVerrou reads (never writes) `%LOCALAPPDATA%\Syncthing\config.xml` and offers each existing send/receive or send-only folder as a backup destination. Receive-only folders are skipped.
 - **Same engine as cloud folders:** one-way from the PC, refreshed after every change, never overwrites a backup with a newer header generation (D-015).
-- **Restore:** on a new PC, install Syncthing, connect it to one of your other devices, wait for the folder to arrive, then choose *Restore → From a Syncthing or cloud folder*.
+- **Restore:** wait for the folder to arrive, then choose *Restore → From a cloud folder* and pick it.
 
 ### Recommended Syncthing setup (shown in the app)
 

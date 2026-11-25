@@ -2,7 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backup_sync;
+mod breach;
 mod commands;
+mod p2p;
 mod state;
 mod system;
 
@@ -21,6 +23,13 @@ fn main() {
             }
             std::fs::create_dir_all(&data_dir)?;
             let shared = state::Shared::new(data_dir);
+            // Device sync was turned on earlier: make sure it is running.
+            if shared.lock_inner().settings.p2p_sync {
+                let dir = shared.data_dir.clone();
+                std::thread::spawn(move || {
+                    let _ = p2p::start(&dir);
+                });
+            }
             system::spawn_monitor(app.handle().clone(), shared.clone());
             app.manage(shared);
             Ok(())
@@ -72,6 +81,14 @@ fn main() {
             commands::keep_this_vault,
             commands::list_backup_copies,
             commands::use_backup_copy,
+            commands::breach_status,
+            commands::check_breaches,
+            commands::check_password_breach,
+            commands::sync_status,
+            commands::sync_enable,
+            commands::sync_add_device,
+            commands::sync_remove_device,
+            commands::sync_dismiss_pending,
         ])
         .run(tauri::generate_context!())
         .expect("error while running DuoVerrou");

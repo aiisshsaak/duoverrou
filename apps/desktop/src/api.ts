@@ -53,7 +53,14 @@ export interface SecurityOverview {
 export interface Settings {
   inactivity_minutes: number; lock_on_os_lock: boolean; lock_on_sleep: boolean; reveal_seconds: number; reauth_minutes: number;
   auto_backup_usb: boolean; backup_on_master: boolean; cloud_backup: boolean; backup_folders: string[];
+  breach_check: boolean; p2p_sync: boolean;
 }
+export interface SyncView {
+  bundled: boolean; enabled: boolean; running: boolean; version: string; device_id: string | null; qr: string | null;
+  devices: { id: string; name: string; connected: boolean }[]; pending: { id: string; name: string; address: string }[];
+  folder: string; backups_in_folder: number; error: string | null;
+}
+export interface BreachStatus { enabled: boolean; checked_at: number | null; breached: { id: string; count: number }[] }
 export interface BackupTarget {
   kind: "usb" | "folder"; label: string; path: string; role: Role | null;
   state: "up_to_date" | "outdated" | "missing" | "newer_elsewhere" | "unavailable" | "excluded"; modified_at: number | null;
@@ -111,6 +118,15 @@ export const api = {
   addBackupFolder: (path: string) => invoke<Settings>("add_backup_folder", { path }),
   removeBackupFolder: (path: string) => invoke<Settings>("remove_backup_folder", { path }),
   restoreFromFolder: (path: string) => invoke<void>("restore_from_folder", { path }),
+  syncStatus: () => invoke<SyncView>("sync_status"),
+  syncEnable: (on: boolean) => invoke<SyncView>("sync_enable", { on }),
+  syncAddDevice: (id: string, name: string) => invoke<SyncView>("sync_add_device", { id, name }),
+  syncRemoveDevice: (id: string) => invoke<SyncView>("sync_remove_device", { id }),
+  syncDismissPending: (id: string) => invoke<SyncView>("sync_dismiss_pending", { id }),
+  breachStatus: () => invoke<BreachStatus>("breach_status"),
+  checkBreaches: () => invoke<BreachStatus>("check_breaches"),
+  checkPasswordBreach: (password: string) => invoke<number>("check_password_breach", { password }),
+  onBreachesChecked: (cb: (n: number) => void): Promise<UnlistenFn> => listen<number>("breaches-checked", (e) => cb(e.payload)),
   onBackupsSynced: (cb: (n: number) => void): Promise<UnlistenFn> => listen<number>("backups-synced", (e) => cb(e.payload)),
   onIntegrityAlert: (cb: (newest: number) => void): Promise<UnlistenFn> => listen<number>("integrity-alert", (e) => cb(e.payload)),
   onLocked: (cb: (reason: string) => void): Promise<UnlistenFn> => listen<string>("vault-locked", (e) => cb(e.payload)),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errText, fmtAgo, fmtDate, type Classification, type EntryDetail, type EntryForm, type EntrySummary, type GeneratorOptions } from "../api";
 import { avatarColor, Field, Icon, Modal, PassphraseDialog, StrengthMeter, useToast } from "../components/ui";
 
-type Filter = "all" | "weak" | "reused" | "critical";
+type Filter = "all" | "leaked" | "weak" | "reused" | "critical";
 
 export function VaultScreen() {
   const [entries, setEntries] = useState<EntrySummary[]>([]);
@@ -11,20 +11,23 @@ export function VaultScreen() {
   const [filter, setFilter] = useState<Filter>("all");
   const [sel, setSel] = useState<string | null>(null);
   const [editing, setEditing] = useState<EntryDetail | "new" | null>(null);
+  const [leaked, setLeaked] = useState<Record<string, number>>({});
   const toast = useToast();
 
   const load = useCallback(async () => {
     const list = await api.entries();
     setEntries(list);
+    api.breachStatus().then((b) => setLeaked(Object.fromEntries(b.breached.map((x) => [x.id, x.count])))).catch(() => {});
     setSel((s) => (s && list.some((e) => e.id === s) ? s : list[0]?.id ?? null));
   }, []);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch(() => {}); const u = api.onBreachesChecked(() => { load().catch(() => {}); }); return () => { u.then((f) => f()); }; }, [load]);
 
   const cats = useMemo(() => ["All", ...Array.from(new Set(entries.map((e) => e.category).filter(Boolean))).sort()], [entries]);
   const shown = entries.filter((e) => {
     const s = q.toLowerCase();
     if (s && ![e.title, e.domain, e.username, e.email].some((x) => x.toLowerCase().includes(s))) return false;
     if (cat !== "All" && e.category !== cat) return false;
+    if (filter === "leaked") return e.id in leaked;
     if (filter === "weak") return e.weak;
     if (filter === "reused") return e.reused;
     if (filter === "critical") return e.classification === "critical";
@@ -48,9 +51,9 @@ export function VaultScreen() {
               <input className="input" style={{ paddingLeft: 34 }} placeholder="Search accounts, domains, emails" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
             <div className="chips" style={{ marginBottom: 8 }}>
-              {(["all", "weak", "reused", "critical"] as Filter[]).map((f) => (
+              {(["all", "leaked", "weak", "reused", "critical"] as Filter[]).filter((f) => f !== "leaked" || Object.keys(leaked).length > 0).map((f) => (
                 <button key={f} className={`chip ${filter === f ? "on" : ""}`} onClick={() => setFilter(f)}>
-                  {f === "all" ? "All" : f === "weak" ? `Weak (${entries.filter((e) => e.weak).length})` : f === "reused" ? `Reused (${entries.filter((e) => e.reused).length})` : "Critical"}
+                  {f === "all" ? "All" : f === "leaked" ? `Leaked (${Object.keys(leaked).length})` : f === "weak" ? `Weak (${entries.filter((e) => e.weak).length})` : f === "reused" ? `Reused (${entries.filter((e) => e.reused).length})` : "Critical"}
                 </button>
               ))}
             </div>
@@ -65,6 +68,7 @@ export function VaultScreen() {
                     <div className="entry-title">{e.title}</div>
                     <div className="entry-sub">{e.username || e.email || e.domain}</div>
                   </div>
+                  {e.id in leaked && <span className="tag bad">Leaked</span>}
                   {e.weak && <span className="tag bad">Weak</span>}
                   {e.reused && <span className="tag bad">Reused</span>}
                 </div>
@@ -72,7 +76,7 @@ export function VaultScreen() {
               {shown.length === 0 && <p className="muted small" style={{ padding: 10 }}>No matching accounts.</p>}
             </div>
           </div>
-          {sel ? <Detail key={sel} id={sel} summary={entries.find((e) => e.id === sel)} onEdit={setEditing} onDeleted={() => { setSel(null); load(); }} /> : <div />}
+          {sel ? <Detail key={sel} id={sel} leakedCount={leaked[sel]} summary={entries.find((e) => e.id === sel)} onEdit={setEditing} onDeleted={() => { setSel(null); load(); }} /> : <div />}
         </div>
       )}
       {editing && <EntryEditor initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(id) => { setEditing(null); setSel(id); load(); }} />}
@@ -85,10 +89,10 @@ function EmptyVault({ onAdd, onSamples }: { onAdd: () => void; onSamples: () => 
     <div className="card empty">
       <Icon name="vault" size={40} />
       <h3>Your vault is empty</h3>
-      <p>Add your first account, or load a set of clearly fake demo accounts to explore DuoVerrou.</p>
+      <p>Add your first account to get started.</p>
       <div className="row" style={{ justifyContent: "center", marginTop: 14 }}>
         <button className="btn primary" onClick={onAdd}><Icon name="plus" size={16} />Add account</button>
-        <button className="btn" onClick={onSamples}>Load synthetic demo data</button>
+        {import.meta.env.DEV && <button className="btn" onClick={onSamples}>Load synthetic demo data (dev build)</button>}
       </div>
     </div>
   );
@@ -117,7 +121,7 @@ function useReveal() {
   return { values, left, show, hide };
 }
 
-function Detail({ id, summary, onEdit, onDeleted }: { id: string; summary?: EntrySummary; onEdit: (d: EntryDetail) => void; onDeleted: () => void }) {
+function Detail({ id, summary, leakedCount, onEdit, onDeleted }: { id: string; summary?: EntrySummary; leakedCount?: number; onEdit: (d: EntryDetail) => void; onDeleted: () => void }) {
   const [d, setD] = useState<EntryDetail | null>(null);
   const [reauthFor, setReauthFor] = useState<null | "password" | "recovery_codes" | "totp" | "history">(null);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -152,6 +156,11 @@ function Detail({ id, summary, onEdit, onDeleted }: { id: string; summary?: Entr
         <button className="btn sm" onClick={() => onEdit(d)}><Icon name="edit" size={15} />Edit</button>
         <button className="btn sm danger" onClick={() => setConfirmDel(true)}><Icon name="trash" size={15} /></button>
       </div>
+      {leakedCount !== undefined && (
+        <div className="banner bad" style={{ marginBottom: 12 }}><Icon name="warn" /><div className="b-text">
+          <b>This password appears in known data breaches</b> ({leakedCount.toLocaleString()} time{leakedCount === 1 ? "" : "s"}). Attackers try these passwords first. Change it on the website now, then edit this account and generate a new one.
+        </div></div>
+      )}
       {(summary?.weak || summary?.reused || summary?.expired) && (
         <div className="banner bad" style={{ marginBottom: 16 }}><Icon name="warn" /><div className="b-text">
           {summary?.weak && "This password is weak. "}{summary?.reused && "This password is used by other accounts. "}{summary?.expired && "This password is past its renewal date. "}Edit the account and generate a new one.
@@ -213,6 +222,17 @@ function EntryEditor({ initial, onClose, onSaved }: { initial: EntryDetail | nul
   const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setF((x) => ({ ...x, [k]: v }));
 
   useEffect(() => { if (f.password) api.strength(f.password).then(setBits); else setBits(0); }, [f.password]);
+  // Optional leak check of the typed password (only when turned on in Settings).
+  const [leakCheck, setLeakCheck] = useState(false);
+  const [leakCount, setLeakCount] = useState<number | null>(null);
+  useEffect(() => { api.getSettings().then((x) => setLeakCheck(x.breach_check)).catch(() => {}); }, []);
+  useEffect(() => {
+    setLeakCount(null);
+    if (!leakCheck || !changePw || !f.password) return;
+    const pw = f.password;
+    const t = setTimeout(() => { api.checkPasswordBreach(pw).then(setLeakCount).catch(() => {}); }, 700);
+    return () => clearTimeout(t);
+  }, [f.password, leakCheck, changePw]);
   const generate = async () => { set("password", await api.generate(gen)); setShowPw(false); };
   useEffect(() => { if (isNew) generate(); }, []); // eslint-disable-line
 
@@ -249,6 +269,8 @@ function EntryEditor({ initial, onClose, onSaved }: { initial: EntryDetail | nul
             </div>
           </Field>
           {f.password && <StrengthMeter bits={bits} />}
+          {leakCount !== null && leakCount > 0 && <div className="error">This password appears in {leakCount.toLocaleString()} known data breach{leakCount === 1 ? "" : "es"}. Choose another one (press Generate).</div>}
+          {leakCount === 0 && <div className="small muted"><Icon name="check" size={13} /> Not found in known data breaches.</div>}
           <div className="row small" style={{ flexWrap: "wrap", gap: 14 }}>
             <label className="row">Length <input type="range" min={12} max={64} value={gen.length} onChange={(e) => setGen({ ...gen, length: +e.target.value })} /> <b>{gen.length}</b></label>
             {(["uppercase", "digits", "symbols", "exclude_ambiguous"] as const).map((k) => (

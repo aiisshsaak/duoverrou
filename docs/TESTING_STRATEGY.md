@@ -71,7 +71,7 @@ USB drives are simulated with temp directories in automated tests (key-file logi
 
 - Onboarding: drive detection, passphrase strength meter, no-backdoor acknowledgement, vault creation (in-app Argon2id calibration: 512 MiB, t = 17, p = 4).
 - Recovery code display, and confirmation by re-typing its groups.
-- Synthetic demo data: 12 entries, with weak and reused passwords flagged correctly.
+- Synthetic demo data (development builds only): 12 entries, with weak and reused passwords flagged correctly.
 - Timed password reveal with countdown.
 - Backup USB enrolment with passphrase confirmation.
 - **Removal lock**: moving the master key file away locked the vault immediately ("USB key was removed").
@@ -106,3 +106,8 @@ Not yet done: real USB hardware, a release build, the Windows lock / sleep trigg
 - "Switch to the newer copy…" listed KeyB. "Keep this PC's version" (passphrase) cleared the alarm. The version-14 backup was renamed to `*.kept-g14.dvbackup`, a new version-15 backup was written, and the KeyA pin rose to 15.
 - Bug found and fixed: the dashboard's warning card stayed stale after "Keep"; the page now reloads after a decision.
 - **Not tested on real hardware:** pin rewrites on a physical FAT32/exFAT stick during the 250 ms removal watch (covered by `pin_only_rises_and_does_not_trip_the_removal_watcher` on a normal filesystem).
+
+### Leak check and bundled Syncthing (2026-11-25)
+- Unit: SHA-1 vector, range parsing (padding ignored), changed passwords drop the breach flag, device-ID normalization, base64 vectors, loopback-only GUI address.
+- Network (ignored by default, `cargo test -- --ignored` in `apps/desktop/src-tauri`): `live_lookup` (textbook leaked password found, random one not); `two_instances_pair_and_sync_a_backup` (two private Syncthing instances pair and a synthetic backup arrives in ~20 s); `autostart_entry_round_trip` (sign-in entry written, quoted, removed).
+- **Not tested:** the new screens in the GUI (the user's own DuoVerrou window was open), a phone, two physical PCs, NAT traversal, the installer with the bundled binary on a clean PC.

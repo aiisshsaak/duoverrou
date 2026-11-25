@@ -27,6 +27,13 @@ pub struct Settings {
     /// Also back up to the folders below (cloud sync folders).
     pub cloud_backup: bool,
     pub backup_folders: Vec<String>,
+    /// Check stored passwords against known data breaches (Have I Been Pwned,
+    /// k-anonymity: only 5 hex characters of a SHA-1 hash leave the PC).
+    /// Off by default: it is the only feature that contacts the internet.
+    pub breach_check: bool,
+    /// Device-to-device backup sync through the bundled Syncthing.
+    /// Off until the user turns it on (it opens network connections).
+    pub p2p_sync: bool,
 }
 
 impl Default for Settings {
@@ -41,6 +48,8 @@ impl Default for Settings {
             backup_on_master: false,
             cloud_backup: false,
             backup_folders: Vec::new(),
+            breach_check: false,
+            p2p_sync: false,
         }
     }
 }
@@ -51,6 +60,8 @@ pub struct Inner {
     pub last_activity: Instant,
     pub last_reauth: Option<Instant>,
     pub settings: Settings,
+    /// Last leak-check result; in memory only, dropped on lock.
+    pub breaches: Option<crate::breach::BreachResults>,
 }
 
 #[derive(Clone)]
@@ -72,6 +83,7 @@ impl Shared {
                 last_activity: Instant::now(),
                 last_reauth: None,
                 settings,
+                breaches: None,
             })),
             data_dir,
         }
@@ -99,6 +111,7 @@ impl Shared {
                 stop.store(true, Ordering::SeqCst);
             }
             g.last_reauth = None;
+            g.breaches = None;
             g.session.take().is_some()
         };
         if had {

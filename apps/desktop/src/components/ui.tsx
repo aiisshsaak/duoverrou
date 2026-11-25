@@ -20,6 +20,7 @@ const paths: Record<string, ReactNode> = {
   refresh: <><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" /></>,
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9M17 6l3 3M15 8l2 2" /></>,
   warn: <><path d="M12 3 2 20h20z" /><path d="M12 10v4M12 17h.01" /></>,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></>,
   check: <path d="m5 12 5 5 9-10" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
   arrow: <path d="M9 6l6 6-6 6" />,
@@ -52,15 +53,15 @@ export function Logo({ size = 30 }: { size?: number }) {
 // ------------------------------------------------------------------ status tags
 export type Maturity = "live" | "partial" | "proto";
 export function MaturityTag({ m }: { m: Maturity }) {
-  const t = { live: "Live", partial: "Partial", proto: "Prototype" }[m];
-  return <span className={`tag ${m}`} title={m === "live" ? "Connected to the real encrypted backend" : m === "partial" ? "Partly connected; some sections are prototypes" : "Prototype with synthetic data — not connected"}>{t}</span>;
+  const t = { live: "Live", partial: "Partial", proto: "Coming soon" }[m];
+  return <span className={`tag ${m}`} title={m === "live" ? "Connected to the real encrypted backend" : m === "partial" ? "Partly connected; some sections are prototypes" : "Not available yet"}>{t}</span>;
 }
 
 export function ProtoBanner({ children }: { children: ReactNode }) {
   return (
     <div className="banner proto" style={{ marginBottom: 16 }}>
       <Icon name="info" />
-      <div><div className="b-title">Prototype — synthetic data</div><div className="b-text">{children}</div></div>
+      <div><div className="b-title">Coming soon</div><div className="b-text">{children}</div></div>
     </div>
   );
 }

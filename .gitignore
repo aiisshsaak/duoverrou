@@ -2,3 +2,6 @@ target/
 *.dvdb
 *.dvkey
 *.dvbackup
+
+# Bundled third-party binaries (fetched and verified by scripts/fetch-syncthing.ps1)
+apps/desktop/src-tauri/binaries/

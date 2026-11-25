@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText, fmtAgo, pickFolder, roleLabel, type BackupStatus, type BackupTarget, type CloudSuggestion } from "../api";
 import { Icon, Spinner, Switch, useToast } from "../components/ui";
+import { DeviceSync } from "./DeviceSync";
 
 const STATE: Record<BackupTarget["state"], [string, string]> = {
   up_to_date: ["live", "Up to date"],
@@ -15,13 +16,12 @@ export function AutoBackupCard() {
   const [st, setSt] = useState<BackupStatus | null>(null);
   const [suggest, setSuggest] = useState<CloudSuggestion[]>([]);
   const [busy, setBusy] = useState(false);
-  const [syncthing, setSyncthing] = useState(false);
   const toast = useToast();
 
   const load = useCallback(() => api.backupStatus().then(setSt).catch(() => {}), []);
   useEffect(() => {
     load();
-    const refreshSuggestions = () => { api.cloudSuggestions().then(setSuggest).catch(() => {}); api.syncthingInstalled().then(setSyncthing).catch(() => {}); };
+    const refreshSuggestions = () => { api.cloudSuggestions().then(setSuggest).catch(() => {}); };
     refreshSuggestions();
     const i = setInterval(load, 2000);
     return () => clearInterval(i);
@@ -47,7 +47,7 @@ export function AutoBackupCard() {
   const unusedSuggestions = suggest.filter((c) => !s.backup_folders.some((f) => f.toLowerCase() === c.path.toLowerCase()));
   const p2p = unusedSuggestions.filter((c) => c.kind === "p2p");
   const cloud = unusedSuggestions.filter((c) => c.kind === "cloud");
-  const recheck = () => { api.cloudSuggestions().then(setSuggest).catch(() => {}); api.syncthingInstalled().then(setSyncthing).catch(() => {}); };
+  const recheck = () => { api.cloudSuggestions().then(setSuggest).catch(() => {}); };
 
   return (
     <div className="card" style={{ marginBottom: 14 }}>
@@ -95,21 +95,15 @@ export function AutoBackupCard() {
 
         <div className="card" style={{ background: "var(--bg-2)", marginTop: 12 }}>
           <div className="row" style={{ marginBottom: 6 }}><Icon name="usb" size={16} /><b>Decentralized — your own devices</b><span className="tag live">No company</span></div>
-          <p className="small muted" style={{ marginTop: 0 }}>With <b>Syncthing</b> (free, open source), your PC, phone and other computers copy the backup directly to each other. No account, no server, no company in the middle.</p>
-          {!syncthing ? (
-            <ol className="small" style={{ margin: "0 0 10px", paddingLeft: 18, color: "var(--text-2)" }}>
-              <li>Install Syncthing on this PC and on your other devices (website: <span className="mono selectable">syncthing.net</span>; on Windows, “Syncthing Tray” is the easiest).</li>
-              <li>In Syncthing, share a folder between your devices, e.g. “DuoVerrou Backups”.</li>
-              <li>Come back here and press <b>Check again</b>, then choose that folder.</li>
-            </ol>
-          ) : p2p.length === 0 ? (
-            <p className="small muted">Syncthing is installed. Share a folder with your other devices in Syncthing, then press <b>Check again</b>, or use “Choose another folder…”.</p>
-          ) : null}
-          <div className="row" style={{ flexWrap: "wrap" }}>
-            {s.backup_folders.length < 5 && p2p.map((c) => <button key={c.path} className="btn sm" title={c.path} onClick={() => addFolder(c.path)}><Icon name="plus" size={14} />Use {c.name}</button>)}
-            <button className="btn sm ghost" onClick={recheck}><Icon name="refresh" size={14} />Check again</button>
-          </div>
-          {p2p.some((c) => c.note) && <p className="small" style={{ color: "var(--warn)", marginBottom: 0 }}>{p2p.find((c) => c.note)!.note}</p>}
+          <DeviceSync />
+          {p2p.length > 0 && <>
+            <div className="small muted" style={{ marginTop: 10 }}>You also use your own Syncthing. You can add one of its folders instead:</div>
+            <div className="row" style={{ flexWrap: "wrap", marginTop: 6 }}>
+              {s.backup_folders.length < 5 && p2p.map((c) => <button key={c.path} className="btn sm" title={c.path} onClick={() => addFolder(c.path)}><Icon name="plus" size={14} />Use {c.name}</button>)}
+              <button className="btn sm ghost" onClick={recheck}><Icon name="refresh" size={14} />Check again</button>
+            </div>
+            {p2p.some((c) => c.note) && <p className="small" style={{ color: "var(--warn)", marginBottom: 0 }}>{p2p.find((c) => c.note)!.note}</p>}
+          </>}
         </div>
 
         <div className="card" style={{ background: "var(--bg-2)", marginTop: 10 }}>
