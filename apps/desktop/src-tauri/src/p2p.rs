@@ -24,6 +24,8 @@ const FOLDER_LABEL: &str = "DuoVerrou Backups";
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "DuoVerrou Sync";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Command-line switch: verify and start the private Syncthing, then exit.
+pub const START_SYNC_ARG: &str = "--start-sync";
 
 /// The bundled binary, installed next to DuoVerrou (Tauri "externalBin").
 pub fn exe_path() -> Option<PathBuf> {
@@ -159,7 +161,14 @@ pub fn start(data_dir: &Path) -> Result<Api, String> {
     ensure_generated(&exe, data_dir)?;
     let api = Api::load(data_dir).ok_or("Unexpected Syncthing settings.")?;
     if !api.ping() {
-        hidden(Command::new(&exe).args(serve_args(data_dir))).spawn().map_err(|e| format!("Could not start Syncthing: {e}"))?;
+        // No inherited handles: Syncthing outlives DuoVerrou and must not hold
+        // its console or pipes open.
+        hidden(Command::new(&exe).args(serve_args(data_dir)))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Could not start Syncthing: {e}"))?;
         let t = Instant::now();
         while !api.ping() {
             if t.elapsed() > Duration::from_secs(20) {
@@ -174,10 +183,23 @@ pub fn start(data_dir: &Path) -> Result<Api, String> {
 
 fn configure(api: &Api, data_dir: &Path) -> Result<(), String> {
     // No usage reports, no crash reports, no self-upgrades (DuoVerrou updates
-    // ship a new verified Syncthing), never open a browser.
+    // ship a new verified Syncthing), never open a browser, no router port mapping.
     api.call("PATCH", "/rest/config/options", Some(json!({
-        "urAccepted": -1, "crashReportingEnabled": false, "autoUpgradeIntervalH": 0, "startBrowser": false
+        "urAccepted": -1, "crashReportingEnabled": false, "autoUpgradeIntervalH": 0, "startBrowser": false,
+        // Do not ask the home router (UPnP / NAT-PMP) to open ports to this PC;
+        // relays and direct connections still work.
+        "natEnabled": false
     })))?;
+    // The web interface on 127.0.0.1 is reachable by every process and every
+    // Windows user on this PC. Without a GUI password anyone could open it in
+    // a browser and share the backup folder with their own device. Set a
+    // random password nobody knows; DuoVerrou itself uses the API key.
+    let gui = api.call("GET", "/rest/config/gui", None)?;
+    if gui["user"].as_str().unwrap_or_default().is_empty() || gui["password"].as_str().unwrap_or_default().is_empty() {
+        let mut pw = [0u8; 24];
+        getrandom_fill(&mut pw)?;
+        api.call("PATCH", "/rest/config/gui", Some(json!({ "user": "duoverrou", "password": hex::encode(pw) })))?;
+    }
     let dir = folder_path(data_dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let existing = api.call("GET", &format!("/rest/config/folders/{FOLDER_ID}"), None);
@@ -199,16 +221,14 @@ pub fn stop(data_dir: &Path) {
 }
 
 /// Keep syncing after DuoVerrou closes: start the private instance at
-/// Windows sign-in (current user only).
+/// Windows sign-in (current user only). The entry runs DuoVerrou itself in a
+/// headless `--start-sync` mode rather than syncthing.exe directly, so the
+/// bundled binary's hash is verified before every launch, sign-in included.
 pub fn set_autostart(data_dir: &Path, on: bool) -> Result<(), String> {
     let mut cmd = Command::new("reg");
     if on {
-        let exe = exe_path().ok_or("Syncthing is not included in this copy of DuoVerrou.")?;
-        let mut line = format!("\"{}\"", exe.display());
-        for a in serve_args(data_dir) {
-            line.push(' ');
-            line.push_str(&if a.contains(' ') { format!("\"{a}\"") } else { a });
-        }
+        let app = std::env::current_exe().map_err(|e| e.to_string())?;
+        let line = format!("\"{}\" {START_SYNC_ARG} \"{}\"", app.display(), data_dir.display());
         cmd.args(["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &line, "/f"]);
     } else {
         cmd.args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
@@ -345,6 +365,11 @@ pub fn dismiss_pending(data_dir: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn getrandom_fill(buf: &mut [u8]) -> Result<(), String> {
+    duoverrou_core::crypto::random_bytes(buf);
+    Ok(())
+}
+
 fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -408,6 +433,27 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         start(&a).unwrap();
         start(&b).unwrap();
+        // The web interface must not be usable without credentials.
+        let base = Api::load(&a).unwrap().base;
+        let anon = ureq::get(&format!("{base}/rest/system/status")).call();
+        assert!(anon.is_err(), "REST without API key must be refused");
+        // Audit DV-08: an anonymous local client could take the web
+        // interface's CSRF token and drive the REST API. Must now be refused.
+        let page = ureq::get(&format!("{base}/")).call().unwrap();
+        let cookie = page
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|c| c.starts_with("CSRF-Token-"))
+            .map(|c| c.split(';').next().unwrap().to_string())
+            .expect("CSRF cookie");
+        let (name, value) = cookie.split_once('=').unwrap();
+        let anon = ureq::get(&format!("{base}/rest/config/devices"))
+            .header("Cookie", &cookie)
+            .header(&format!("X-{name}"), value)
+            .call();
+        assert!(anon.is_err(), "anonymous REST with the GUI's CSRF token must be refused");
         let (va, vb) = (view(&a, true), view(&b, true));
         assert!(va.running && vb.running && va.qr.is_some());
         let (ida, idb) = (va.device_id.unwrap(), vb.device_id.unwrap());
@@ -444,7 +490,8 @@ mod tests {
         set_autostart(&dir, false).unwrap();
         let gone = !Command::new("reg").args(["query", RUN_KEY, "/v", RUN_VALUE]).output().unwrap().status.success();
         println!("{text}");
-        assert!(text.contains("syncthing.exe\" serve \"--home="), "{text}");
+        assert!(text.contains("\" --start-sync \""), "{text}");
+        assert!(!text.contains("syncthing.exe"), "sign-in must go through DuoVerrou's hash check: {text}");
         assert!(text.contains("dv p2p autostart"));
         assert!(gone);
     }

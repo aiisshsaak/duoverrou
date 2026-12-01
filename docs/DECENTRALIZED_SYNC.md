@@ -6,9 +6,9 @@ The installer ships the official Syncthing release (pinned version, signature-ve
 
 - **Opt-in:** *Backups → Sync backups between my devices*. Off until the user turns it on, because it opens network connections.
 - **Private instance:** its own home folder (`<data dir>\syncthing`), its own random loopback-only GUI port and API key, separate from any Syncthing the user runs. DuoVerrou drives it through the local REST API only.
-- **Settings applied:** no usage reports, no crash reports, no self-upgrade (Syncthing updates arrive with DuoVerrou updates), no browser.
+- **Settings applied:** no usage reports, no crash reports, no self-upgrade (Syncthing updates arrive with DuoVerrou updates), no browser, no UPnP/NAT-PMP router port mapping, and a random web-interface password (without it any local process could drive Syncthing through the GUI's CSRF token).
 - **Shared folder:** `DuoVerrou Backups` (`<data dir>\Synced backups`), send/receive with simple versioning (last 10 versions), added automatically as a backup folder.
-- **Background:** keeps running after DuoVerrou closes, and starts at Windows sign-in (`HKCU\…\Run\DuoVerrou Sync`). Turning sync off stops it and removes the entry.
+- **Background:** keeps running after DuoVerrou closes, and starts at Windows sign-in (`HKCU\…\Run\DuoVerrou Sync`). The entry runs `duoverrou-desktop.exe --start-sync <data dir>`, which re-checks the Syncthing hash before starting it. Turning sync off stops it and removes the entry.
 - **Pairing:** the app shows this PC's device ID and QR code; the user adds the other device's ID, or accepts a device asking to connect. Once a vault exists, pairing changes need the vault unlocked. Before a vault exists (restoring a new PC) they are allowed.
 - **Restore on a new PC:** *Restore → From another of my devices*: turn on sync, pair, wait for the backup, *Restore from the synced backup*.
 - **Tested:** two private instances on one PC pair and sync a synthetic backup file (`two_instances_pair_and_sync_a_backup`, ignored by default). Not tested: a phone, two physical PCs, networks behind NAT.

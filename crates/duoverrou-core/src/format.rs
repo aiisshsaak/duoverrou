@@ -8,7 +8,13 @@ use crate::error::{Result, VaultError};
 
 pub const FORMAT_NAME: &str = "DUOVERROU-VAULT";
 pub const FORMAT_VERSION: u32 = 1;
+/// Most slots a header written by DuoVerrou holds (active + recently revoked).
+/// Older revoked slots are pruned on every write (they hold no key material).
 pub const MAX_SLOTS: usize = 16;
+/// Most slots accepted when *reading* a header. Larger than MAX_SLOTS so that
+/// vaults written before revoked-slot pruning (which could exceed 16 slots
+/// and then refused to open) can still be opened and repaired.
+pub const MAX_HEADER_SLOTS_READ: usize = 256;
 
 pub const INFO_SLOT: &[u8] = b"DUOVERROU/v1/slot";
 pub const AAD_SLOT: &[u8] = b"DUOVERROU/v1/slot-aad";
@@ -94,10 +100,12 @@ pub struct KdfParams {
     pub salt: Vec<u8>,
 }
 
-/// Hard ceiling enforced on unlock, to stop a malicious header from forcing
-/// absurd memory/time use.
-pub const MAX_M_KIB: u32 = 4 * 1024 * 1024;
-pub const MAX_T: u32 = 64;
+/// Hard ceiling enforced on unlock, to stop a malicious header (for example a
+/// poisoned backup) from forcing absurd memory/time use. DuoVerrou itself
+/// never creates more than 512 MiB / t = 32 (KdfPolicy::production), so these
+/// leave 2x headroom on memory without accepting multi-GiB requests.
+pub const MAX_M_KIB: u32 = 1024 * 1024;
+pub const MAX_T: u32 = 32;
 pub const MAX_P: u32 = 16;
 /// RFC 9106 second recommended option floor (64 MiB).
 pub const PRODUCTION_FLOOR_M_KIB: u32 = 64 * 1024;
@@ -222,7 +230,11 @@ fn push_lv(b: &mut Vec<u8>, v: &[u8]) {
 
 impl VaultHeader {
     pub fn check_format(&self) -> Result<()> {
-        if self.format != FORMAT_NAME || self.version != FORMAT_VERSION || self.slots.len() > MAX_SLOTS
+        let active = self.slots.iter().filter(|s| s.status == SlotStatus::Active).count();
+        if self.format != FORMAT_NAME
+            || self.version != FORMAT_VERSION
+            || self.slots.len() > MAX_HEADER_SLOTS_READ
+            || active > MAX_SLOTS
         {
             return Err(VaultError::UnsupportedFormat);
         }

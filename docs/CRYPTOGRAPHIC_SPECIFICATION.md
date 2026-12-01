@@ -56,7 +56,7 @@ HPKE PSK mode assumes a high-entropy PSK. Here `K_pw` derives from a human passp
 
 - Parameters are stored in the header and bound into the header MAC.
 - **Creation policy** (`KdfPolicy::production`): `p = 4`, `m = 512 MiB` (fallback 256 MiB on low-RAM machines, floor 64 MiB = RFC 9106 second recommended option), `t` calibrated at vault creation so that one derivation takes ≥ 1.0 s on the creating machine, `3 ≤ t ≤ 32`.
-- **Unlock ceiling** (DoS guard against a malicious header): `m ≤ 4 GiB`, `t ≤ 64`, `p ≤ 16`.
+- **Unlock ceiling** (DoS guard against a malicious header, e.g. a poisoned backup): `m ≤ 1 GiB`, `t ≤ 32`, `p ≤ 16` (2× the largest memory DuoVerrou creates; lowered from 4 GiB / 64 in the 2026-12 audit, DV-03). Lowering parameters in a header is not a downgrade: they are bound into the USB slots' HPKE AAD and the header MAC, so a changed value only makes unlock fail.
 - Salt: 16 random bytes per vault; regenerated on every passphrase change.
 - Benchmark results for the reference machine are recorded in `docs/SECURITY_DECISION_LOG.md` (D-004) and reproducible with `duoverrou bench-kdf`.
 - Tests use `KdfPolicy::insecure_for_tests()` (m = 64 KiB, t = 1). The production code path refuses to *create* a vault below the production floor.
@@ -116,6 +116,10 @@ Generate `sk` (OsRng), write key file to USB atomically (temp + flush + rename),
 
 ### 5.3 Revoke + rotate (default)
 Requires passphrase re-entry (needed for `K_pw`). In one transaction: new VEK′; decrypt+re-encrypt every record under `K_rec′`; mark slot revoked and erase its envelope; re-seal VEK′ for every remaining active slot (USB slots: PSK mode with `K_pw` and stored `pk`; recovery-code slot: Base mode with stored `pk`); generation+1; new MAC.
+
+**Slot limit.** A header holds at most 16 slots. On every write the oldest *revoked* slots (which hold no key material) are pruned to stay within that limit; their history stays in the encrypted system record. When reading, up to 256 slots are accepted (at most 16 active) so that vaults written before pruning existed still open and are repaired on the next write (audit DV-01).
+
+**Generation sanity.** Generations taken from unauthenticated sources (USB key pins, backup headers) are only believed if at most 2³² ahead of the live vault; the counter itself uses checked arithmetic (audit DV-02).
 
 ### 5.4 Change passphrase
 New salt, new `K_pw′`, re-seal VEK for every active USB slot using stored `pk`. Recovery slot unchanged. Optionally rotate VEK at the same time.

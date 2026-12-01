@@ -8,7 +8,7 @@ Exact transitive versions are pinned by `Cargo.lock` and `apps/desktop/package-l
 |---|---|---|---|
 | argon2 | 0.6.0 | Argon2id passphrase KDF | RustCrypto; `zeroize`, `parallel` features |
 | hpke | 0.15.1 | RFC 9180 slot wrapping | rozbb/rust-hpke; ships RFC KAT suite; features limited to x25519, chacha, hkdfsha2 |
-| curve25519-dalek | 5.x (via hpke) | X25519 | dalek-cryptography, audited lineage |
+| curve25519-dalek | 5.1.0 (via hpke) | X25519 | dalek-cryptography, audited lineage. 5.0.0 → 5.1.0 for RUSTSEC-2026-0620 (2026-12 audit) |
 | chacha20poly1305 | 0.11.0 | XChaCha20-Poly1305 records | RustCrypto AEAD (NCC-audited lineage) |
 | hkdf / hmac / sha2 | 0.13.0 / 0.13.0 / 0.11.1 | HKDF, HMAC, SHA-256 | RustCrypto |
 | getrandom | 0.4.3 | OS CSPRNG (`BCryptGenRandom`) | |
@@ -47,3 +47,8 @@ No UI component library, icon font or web font is loaded; all icons are inline S
 - New crypto-path dependencies require a decision-log entry.
 - Prefer RustCrypto / dalek / rustls ecosystem; reject unmaintained crates (no release > 18 months, open RUSTSEC advisory).
 - `npm install --save-exact` only.
+
+## Automated checks
+`.github/workflows/ci.yml` runs on every push: `cargo test --workspace --locked`, `cargo clippy`, `cargo audit` (RustSec), `npm ci`, `npm run build` (type check + production build), `npm audit --omit=dev`.
+
+Known accepted `cargo audit` warnings (not vulnerabilities, not compiled on Windows): `glib` 0.18.5 (RUSTSEC-2024-0429, unsound), `proc-macro-error` 1.0.4 and `chrono` 0.4.45 (unmaintained). All three come from Tauri's Linux GTK stack.

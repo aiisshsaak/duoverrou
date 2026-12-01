@@ -181,9 +181,37 @@ fn seal_slot(
     Ok(Slot { slot_id, role, status: SlotStatus::Active, pk: pk.to_vec(), enc: env.enc, ct: env.ct })
 }
 
-fn finalize_header(h: &mut VaultHeader, k_mac: &SecretKey) {
-    h.generation += 1;
+/// Largest forward jump of the generation accepted from an unauthenticated
+/// source (a USB key's rollback pin or a backup file header). A genuine newer
+/// copy is ahead by the number of changes made on it; anything beyond this is
+/// a forged or corrupted value and would otherwise push the counter towards
+/// u64::MAX (overflow) and disable rollback detection.
+pub const MAX_GENERATION_JUMP: u64 = 1 << 32;
+
+/// True if `seen` is a believable generation for a copy of a vault that is
+/// at `live` here (equal, older, or ahead by a plausible number of changes).
+pub fn plausible_generation(live: u64, seen: u64) -> bool {
+    seen <= live.saturating_add(MAX_GENERATION_JUMP)
+}
+
+fn finalize_header(h: &mut VaultHeader, k_mac: &SecretKey) -> Result<()> {
+    h.generation = h.generation.checked_add(1).ok_or(VaultError::PolicyViolation("vault version counter exhausted"))?;
     h.mac = crypto::hmac_sha256(k_mac.as_ref(), &h.mac_input()).to_vec();
+    Ok(())
+}
+
+/// Drop the oldest revoked slots so the header never exceeds MAX_SLOTS.
+/// Revoked slots carry no key material (cleared at revocation); their history
+/// stays in the encrypted system record.
+fn prune_revoked_slots(h: &mut VaultHeader) {
+    while h.slots.len() > MAX_SLOTS {
+        match h.slots.iter().position(|s| s.status == SlotStatus::Revoked) {
+            Some(i) => {
+                h.slots.remove(i);
+            }
+            None => break,
+        }
+    }
 }
 
 fn verify_header(h: &VaultHeader, k_mac: &SecretKey) -> Result<()> {
@@ -396,6 +424,12 @@ impl LockedVault {
     }
 }
 
+/// Flush a file's contents to the storage device.
+fn sync_file(path: &Path) -> Result<()> {
+    std::fs::OpenOptions::new().read(true).write(true).open(path)?.sync_all()?;
+    Ok(())
+}
+
 /// Inspect a `.dvbackup` (or any vault file) without unlocking.
 pub fn inspect_backup(path: &Path) -> Result<BackupInfo> {
     let v = LockedVault::open(path)?;
@@ -420,6 +454,7 @@ pub fn restore_backup(backup: &Path, dest: &Path) -> Result<LockedVault> {
     }
     let tmp = dest.with_extension("restore.tmp");
     std::fs::copy(backup, &tmp)?;
+    sync_file(&tmp)?;
     std::fs::rename(&tmp, dest)?;
     LockedVault::open(dest)
 }
@@ -463,7 +498,7 @@ pub fn create_vault(opts: CreateOptions<'_>) -> Result<(Session, RecoveryCode)> 
     let rec_pk = crypto::x25519_public(&code.key)?;
     let rec_id: Id = crypto::random_array();
     header.slots.push(seal_slot(&header, rec_id, Role::RecoveryCode, &rec_pk, None, &keys.vek)?);
-    finalize_header(&mut header, &keys.k_mac);
+    finalize_header(&mut header, &keys.k_mac)?;
 
     let t = now();
     let mut system = SystemRecord::default();
@@ -577,6 +612,11 @@ impl Session {
     /// (`seen_generation`) exists elsewhere. Newer backups in the skipped
     /// range are moved aside, not overwritten, by later backup writes.
     pub fn adopt_as_latest(&mut self, seen_generation: u64) -> Result<()> {
+        if !plausible_generation(self.header.generation, seen_generation) {
+            return Err(VaultError::PolicyViolation(
+                "the newer version number reported by a USB key or backup is not believable; that copy is corrupted or forged",
+            ));
+        }
         let mut header = self.header.clone();
         let mut system = self.system.clone();
         if seen_generation > header.generation {
@@ -627,7 +667,8 @@ impl Session {
         {
             let keys = new_keys.as_ref().unwrap_or(&self.keys);
             change(&tx, &self.keys, keys)?;
-            finalize_header(&mut header, &keys.k_mac);
+            prune_revoked_slots(&mut header);
+            finalize_header(&mut header, &keys.k_mac)?;
             system.generation = header.generation;
             system.contents = records_digest(&tx)?;
             put_record(&tx, &header.vault_id, &keys.k_rec, &SYSTEM_RECORD_ID, &Zeroizing::new(serde_json::to_vec(&system)?))?;
@@ -715,6 +756,23 @@ impl Session {
                     is_current: s.slot_id == current,
                 }
             })
+            .chain(
+                // Revoked devices whose slot was pruned from the header.
+                self.system
+                    .devices
+                    .iter()
+                    .filter(|(id, d)| d.revoked_at.is_some() && !self.header.slots.iter().any(|s| hex::encode(s.slot_id) == **id))
+                    .map(|(id, d)| DeviceView {
+                        slot_id: id.clone(),
+                        role: d.role,
+                        status: SlotStatus::Revoked,
+                        label: d.label.clone(),
+                        enrolled_at: d.enrolled_at,
+                        last_used_at: d.last_used_at,
+                        revoked_at: d.revoked_at,
+                        is_current: false,
+                    }),
+            )
             .collect()
     }
 
@@ -925,6 +983,10 @@ impl Session {
         let tmp = dest.with_extension("dvbackup.tmp");
         let _ = std::fs::remove_file(&tmp);
         self.conn.execute("VACUUM INTO ?1", params![tmp.to_string_lossy()])?;
+        // Validate and flush the new copy before it replaces the previous one,
+        // so a crash or power cut never leaves only a truncated backup.
+        LockedVault::open(&tmp)?;
+        sync_file(&tmp)?;
         std::fs::rename(&tmp, &dest)?;
         LockedVault::open(&dest)?;
         Ok(dest)

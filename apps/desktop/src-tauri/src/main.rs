@@ -11,6 +11,15 @@ mod system;
 use tauri::Manager;
 
 fn main() {
+    // Windows sign-in entry for device sync: verify the bundled Syncthing's
+    // hash, start it, and exit without opening a window.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == p2p::START_SYNC_ARG) {
+        if let Some(dir) = args.get(2).map(std::path::PathBuf::from).filter(|d| d.is_absolute()) {
+            let _ = p2p::start(&dir);
+        }
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

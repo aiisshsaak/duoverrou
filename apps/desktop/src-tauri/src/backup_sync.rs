@@ -56,6 +56,9 @@ fn classify(backup: &Path, live_generation: u64) -> (&'static str, Option<u64>, 
     }
     let modified = secs(mtime(backup));
     match inspect_backup(backup) {
+        // A version number no genuine copy can have: forged or corrupted.
+        // Treated like an unreadable file (replaced; the old file is kept aside).
+        Ok(info) if !duoverrou_core::vault::plausible_generation(live_generation, info.generation) => ("outdated", modified, None),
         Ok(info) if info.generation > live_generation => ("newer_elsewhere", modified, Some(info.generation)),
         Ok(info) if info.generation == live_generation => ("up_to_date", modified, Some(info.generation)),
         Ok(info) => ("outdated", modified, Some(info.generation)),
@@ -99,7 +102,7 @@ pub fn run(session: &Session, settings: &Settings, write: bool) -> (Vec<Target>,
         let key_seen = if write { session.pin_key(&key_path).ok() } else { KeyFile::read(&key_path).ok().map(|k| k.seen_generation) };
         let path = KeyFile::backup_path_for(&root, &session.vault_id());
         let (mut state, mut modified, mut generation) = classify(&path, live_generation);
-        if key_seen.is_some_and(|g| g > live_generation) {
+        if key_seen.is_some_and(|g| g > live_generation && duoverrou_core::vault::plausible_generation(live_generation, g)) {
             state = "newer_elsewhere";
         } else if !usb_included(role, settings) {
             state = if state == "up_to_date" || state == "newer_elsewhere" { state } else { "excluded" };
@@ -141,7 +144,7 @@ pub fn newest_elsewhere(targets: &[Target], live_generation: u64) -> Option<u64>
         .filter(|t| t.state == "newer_elsewhere")
         .flat_map(|t| [t.generation, t.key_seen])
         .flatten()
-        .filter(|g| *g > live_generation)
+        .filter(|g| *g > live_generation && duoverrou_core::vault::plausible_generation(live_generation, *g))
         .max()
 }
 

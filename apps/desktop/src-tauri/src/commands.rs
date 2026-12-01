@@ -621,6 +621,16 @@ pub async fn restore_backup(state: State<'_, Shared>, drive_root: String) -> R<(
 
 // ------------------------------------------------------------------ settings
 
+/// Security settings (lock timings, backup destinations, network features)
+/// may only be changed from an unlocked vault: someone at a locked DuoVerrou
+/// must not be able to weaken the next session or redirect backups.
+fn require_unlocked(sh: &Shared) -> R<()> {
+    if sh.lock_inner().session.is_none() {
+        return Err("LOCKED".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_settings(state: State<'_, Shared>) -> Settings {
     state.lock_inner().settings.clone()
@@ -628,12 +638,18 @@ pub fn get_settings(state: State<'_, Shared>) -> Settings {
 
 #[tauri::command]
 pub fn set_settings(state: State<'_, Shared>, settings: Settings) -> R<Settings> {
+    require_unlocked(&state)?;
     let mut s = settings;
     s.inactivity_minutes = s.inactivity_minutes.min(240);
     s.reveal_seconds = s.reveal_seconds.clamp(5, 60);
     s.reauth_minutes = s.reauth_minutes.clamp(1, 60);
-    // Folders are only changed through add/remove_backup_folder (validated).
-    s.backup_folders = state.lock_inner().settings.backup_folders.clone();
+    // Folders are only changed through add/remove_backup_folder (validated),
+    // and device sync only through sync_enable (which starts/stops Syncthing).
+    {
+        let g = state.lock_inner();
+        s.backup_folders = g.settings.backup_folders.clone();
+        s.p2p_sync = g.settings.p2p_sync;
+    }
     state.save_settings(&s).map_err(|e| e.to_string())?;
     state.lock_inner().settings = s.clone();
     Ok(s)
@@ -817,6 +833,7 @@ pub fn suggest_cloud_folders() -> Vec<crate::backup_sync::CloudSuggestion> {
 pub async fn add_backup_folder(state: State<'_, Shared>, path: String) -> R<Settings> {
     let sh = state.inner().clone();
     blocking(move || {
+        require_unlocked(&sh)?;
         let dir = PathBuf::from(path.trim());
         if !dir.is_absolute() || !dir.is_dir() {
             return Err("That folder doesn't exist.".into());
@@ -848,6 +865,9 @@ pub async fn add_backup_folder(state: State<'_, Shared>, path: String) -> R<Sett
 #[tauri::command]
 pub fn remove_backup_folder(state: State<'_, Shared>, path: String) -> R<Settings> {
     let mut g = state.lock_inner();
+    if g.session.is_none() {
+        return Err("LOCKED".into());
+    }
     let mut s = g.settings.clone();
     s.backup_folders.retain(|f| f != &path);
     state.save_settings(&s).map_err(|e| e.to_string())?;
@@ -1029,7 +1049,8 @@ fn backup_copies(sh: &Shared) -> R<CopiesView> {
         .into_iter()
         .filter_map(|(kind, label, file)| {
             let info = duoverrou_core::inspect_backup(&file).ok()?;
-            (info.vault_id == hex_id(&vid)).then(|| BackupCopy {
+            let believable = duoverrou_core::vault::plausible_generation(live_generation, info.generation);
+            (info.vault_id == hex_id(&vid) && believable).then(|| BackupCopy {
                 kind,
                 label,
                 file: file.to_string_lossy().to_string(),
@@ -1055,7 +1076,13 @@ pub async fn use_backup_copy(app: AppHandle, state: State<'_, Shared>, file: Str
     let sh = state.inner().clone();
     blocking(move || {
         // Only a copy the backend itself found is accepted.
-        let copy = backup_copies(&sh)?.copies.into_iter().find(|c| c.file == file).ok_or("That backup is no longer available.")?;
+        let view = backup_copies(&sh)?;
+        let copy = view.copies.into_iter().find(|c| c.file == file).ok_or("That backup is no longer available.")?;
+        // Switching exists to recover a newer (or intact) copy. Refusing older
+        // ones means the button can never be used to roll the vault back.
+        if copy.generation < view.live_generation {
+            return Err("That copy is older than the vault on this PC.".into());
+        }
         sh.lock_now(Some(&app), "replaced_with_copy");
         let live = sh.vault_path();
         let aside = sh.data_dir.join(format!("vault.replaced-{}.dvdb", duoverrou_core::vault::now()));

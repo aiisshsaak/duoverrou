@@ -111,3 +111,15 @@ Not yet done: real USB hardware, a release build, the Windows lock / sleep trigg
 - Unit: SHA-1 vector, range parsing (padding ignored), changed passwords drop the breach flag, device-ID normalization, base64 vectors, loopback-only GUI address.
 - Network (ignored by default, `cargo test -- --ignored` in `apps/desktop/src-tauri`): `live_lookup` (textbook leaked password found, random one not); `two_instances_pair_and_sync_a_backup` (two private Syncthing instances pair and a synthetic backup arrives in ~20 s); `autostart_entry_round_trip` (sign-in entry written, quoted, removed).
 - **Not tested:** the new screens in the GUI (the user's own DuoVerrou window was open), a phone, two physical PCs, NAT traversal, the installer with the bundled binary on a clean PC.
+
+### Security audit regression tests (2026-12-01)
+`crates/duoverrou-core/src/tests/audit_tests.rs`:
+- `repeated_rotations_never_make_the_vault_unopenable` (DV-01; failed before the fix with `UnsupportedFormat`).
+- `absurd_generation_from_a_forged_backup_or_pin_is_refused` (DV-02; panicked on overflow before the fix).
+- `unlock_refuses_kdf_parameters_beyond_what_duoverrou_ever_creates` (DV-03; failed before the fix).
+- `record_from_another_vault_is_rejected`, `truncated_backups_never_yield_wrong_data`.
+- Property tests: `mutated_header_never_unlocks` (any single-byte header change), `wrong_passphrase_never_unlocks`, `random_recovery_code_never_unlocks`.
+
+Desktop (ignored, network): `two_instances_pair_and_sync_a_backup` now also proves that an anonymous local client holding the GUI's CSRF token is refused (DV-08); `autostart_entry_round_trip` proves the sign-in entry goes through DuoVerrou's hash check (DV-05). Manually verified: a tampered syncthing.exe is refused by `--start-sync`.
+
+Not done: coverage-guided fuzzing (`cargo fuzz` needs a nightly toolchain with sanitizers; property tests cover the same parsers with random input), physical USB tests, multi-user Windows test of the GUI password.

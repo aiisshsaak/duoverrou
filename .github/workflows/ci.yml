@@ -1,0 +1,46 @@
+# Security CI for DuoVerrou. Network tests (leak check, Syncthing pairing)
+# are #[ignore]d and run manually; see docs/RELEASE_CHECKLIST.md.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Fetch the pinned, hash-verified Syncthing (needed by the Tauri build)
+        shell: pwsh
+        run: ./scripts/fetch-syncthing.ps1
+      - name: Tests (core security suite + desktop)
+        run: cargo test --workspace --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+      - name: RustSec advisories
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
+  frontend:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Type check and production build
+        run: npm run build
+      - name: npm advisories (shipped dependencies)
+        run: npm audit --omit=dev
