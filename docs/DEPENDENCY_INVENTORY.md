@@ -27,6 +27,7 @@ Dev only: proptest 1.12.0, tempfile 3.27.0.
 | Package | Version | Purpose |
 |---|---|---|
 | tauri / tauri-build | 2.12.7 / 2.7.6 | Desktop shell |
+| tauri-plugin-single-instance | 2.5.5 | One DuoVerrou at a time (audit DV-11) |
 | @tauri-apps/api / @tauri-apps/cli | 2.12.5 / 2.12.6 | IPC / tooling |
 | react / react-dom | 19.3.1 | UI |
 | vite / @vitejs/plugin-react | 8.3.8 / 6.3.0 | Build (dev only) |
@@ -51,4 +52,4 @@ No UI component library, icon font or web font is loaded; all icons are inline S
 ## Automated checks
 `.github/workflows/ci.yml` runs on every push: `cargo test --workspace --locked`, `cargo clippy`, `cargo audit` (RustSec), `npm ci`, `npm run build` (type check + production build), `npm audit --omit=dev`.
 
-Known accepted `cargo audit` warnings (not vulnerabilities, not compiled on Windows): `glib` 0.18.5 (RUSTSEC-2024-0429, unsound), `proc-macro-error` 1.0.4 and `chrono` 0.4.45 (unmaintained). All three come from Tauri's Linux GTK stack.
+Known accepted `cargo audit` warnings (not vulnerabilities, not compiled on Windows): `glib` 0.18.5 (RUSTSEC-2024-0429, unsound), `proc-macro-error` 1.0.4 and `chrono` 0.4.45 (unmaintained). All three come from Tauri's Linux GTK stack. `zbus_names`, `zvariant`, `zvariant_derive` (unmaintained) come from the single-instance plugin's Linux D-Bus backend; also not compiled on Windows.

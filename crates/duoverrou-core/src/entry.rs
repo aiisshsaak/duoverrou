@@ -34,6 +34,44 @@ pub struct EntryInput {
     pub category: String,
     pub classification: Classification,
     pub expires_after_days: Option<u32>,
+    // ---- Format v2 fields (absent in older vaults; `serde(default)`).
+    /// Full sign-in address, e.g. `https://accounts.example.com/login`.
+    #[serde(default)]
+    pub url: String,
+    /// Optional label to tell several accounts on one site apart ("Work").
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub favourite: bool,
+    /// Subscription this account pays for (record id, hex).
+    #[serde(default)]
+    pub subscription_id: Option<String>,
+    /// Other hosts the user approved for this account (D2/D5: never
+    /// inferred automatically; visible and removable).
+    #[serde(default)]
+    pub related_domains: Vec<RelatedDomain>,
+}
+
+/// A host the user explicitly linked to an account.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
+pub struct RelatedDomain {
+    pub domain: String,
+    pub approved_at: u64,
+}
+
+impl EntryInput {
+    /// True if this entry uses fields that older DuoVerrou versions would
+    /// silently drop when re-saving it, so the vault must be marked format v2.
+    pub fn uses_v2_fields(&self) -> bool {
+        !self.url.is_empty()
+            || !self.display_name.is_empty()
+            || !self.tags.is_empty()
+            || self.favourite
+            || self.subscription_id.is_some()
+            || !self.related_domains.is_empty()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -64,6 +102,11 @@ pub struct EntrySummary {
     pub weak: bool,
     pub reused: bool,
     pub expired: bool,
+    pub display_name: String,
+    pub url: String,
+    pub favourite: bool,
+    pub tags: Vec<String>,
+    pub subscription_id: Option<String>,
 }
 
 pub const MAX_HISTORY: usize = 10;

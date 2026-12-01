@@ -115,9 +115,22 @@ impl KeyFile {
     }
 
     fn write_at(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            refuse_link(dir)?;
+        }
+        refuse_link(path)?;
         let tmp = path.with_extension("dvkey.tmp");
+        // A file or link already sitting at the temporary name (e.g. planted
+        // on a malicious stick) is removed, never followed: removing a link
+        // deletes the link itself. `create_new` then refuses to reuse any
+        // object that reappeared at that name.
+        match fs::remove_file(&tmp) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         {
-            let mut f = fs::File::create(&tmp)?;
+            let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
             f.write_all(self.encode().as_ref())?;
             f.sync_all()?;
         }
@@ -139,8 +152,31 @@ impl KeyFile {
         if path.exists() && !allow_overwrite {
             return Err(VaultError::KeyFileExists);
         }
+        refuse_link(path.parent().unwrap())?;
         fs::create_dir_all(path.parent().unwrap())?;
         self.write_at(&path)?;
         Ok(path)
     }
+}
+
+/// Refuse a path that is a symbolic link or junction (if it exists). Key
+/// files and USB backups are only ever written to plain files in a plain
+/// `DUOVERROU` folder, so a link there can only be a trap pointing elsewhere.
+pub fn refuse_link(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() || is_reparse_point(&m) => Err(VaultError::LinkRefused),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+fn is_reparse_point(m: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_: &fs::Metadata) -> bool {
+    false
 }

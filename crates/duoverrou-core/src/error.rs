@@ -62,6 +62,10 @@ pub enum VaultError {
     KeyFileExists,
     #[error("integrity check failed: {0}")]
     Integrity(IntegrityIssue),
+    #[error("the vault was changed by another DuoVerrou window or program since it was unlocked; lock and unlock it again")]
+    ConcurrentModification,
+    #[error("refused to use a linked file or folder (symbolic link or junction) on this drive")]
+    LinkRefused,
     #[error("cryptographic operation failed")]
     Crypto,
     #[error("storage error: {0}")]

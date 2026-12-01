@@ -123,3 +123,6 @@ Not yet done: real USB hardware, a release build, the Windows lock / sleep trigg
 Desktop (ignored, network): `two_instances_pair_and_sync_a_backup` now also proves that an anonymous local client holding the GUI's CSRF token is refused (DV-08); `autostart_entry_round_trip` proves the sign-in entry goes through DuoVerrou's hash check (DV-05). Manually verified: a tampered syncthing.exe is refused by `--start-sync`.
 
 Not done: coverage-guided fuzzing (`cargo fuzz` needs a nightly toolchain with sanitizers; property tests cover the same parsers with random input), physical USB tests, multi-user Windows test of the GUI password.
+
+### Second audit pass (2026-12-01)
+`crates/duoverrou-core/src/tests/audit2_tests.rs`: stale-session writes refused (DV-11, failed before: entries became undecryptable), failed rotation is atomic, junction on the USB key folder refused (DV-13), planted file link not followed (skips without link privilege), trigger/view files refused (DV-12), oversized header refused (DV-14), RFC 9180 A.2.1 and A.2.2 vectors. Live: a second app launch exits by itself (single instance).

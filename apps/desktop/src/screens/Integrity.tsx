@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errText, fmtAgo, type BackupCopy, type IntegrityIssue } from "../api";
+import { api, errText, fmtAgo, type BackupCopy, type CopyCredentials, type IntegrityIssue } from "../api";
 import { Icon, Modal, PassphraseDialog, Spinner, useToast } from "../components/ui";
 
 /** Backup copies that could replace this PC's vault, best first. */
@@ -42,8 +42,8 @@ function CopyList({ copies, live, busy, onUse }: { copies: BackupCopy[]; live: n
  * The safe choices come first; opening the suspicious vault needs a second,
  * explicit click.
  */
-export function IntegrityDialog({ issue, onCancel, onOpenAnyway, onSwitched }: {
-  issue: IntegrityIssue; onCancel: () => void; onOpenAnyway: () => Promise<void>; onSwitched: () => void;
+export function IntegrityDialog({ issue, creds, onCancel, onOpenAnyway, onSwitched }: {
+  issue: IntegrityIssue; creds: CopyCredentials; onCancel: () => void; onOpenAnyway: () => Promise<void>; onSwitched: () => void;
 }) {
   const rollback = issue.kind === "rollback";
   const min = useCallback((live: number) => (rollback ? live + 1 : live), [rollback]);
@@ -54,7 +54,7 @@ export function IntegrityDialog({ issue, onCancel, onOpenAnyway, onSwitched }: {
 
   const use = async (c: BackupCopy) => {
     setBusy(c.file); setErr("");
-    try { await api.useBackupCopy(c.file); onSwitched(); } catch (e) { setErr(errText(e)); setBusy(""); }
+    try { await api.useBackupCopy(c.file, creds); onSwitched(); } catch (e) { setErr(errText(e)); setBusy(""); }
   };
   const openAnyway = async () => {
     setBusy("open"); setErr("");
@@ -87,7 +87,7 @@ export function IntegrityDialog({ issue, onCancel, onOpenAnyway, onSwitched }: {
           </div>
         </div>
       )}
-      <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>Switching keeps the current file next to it (vault.replaced-….dvdb); nothing is deleted.</p>
+      <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>DuoVerrou first checks the copy by opening it with the key and passphrase (or recovery code) you just entered. A fake or damaged copy is refused and nothing changes. When it switches, the current file is kept next to it (vault.replaced-….dvdb).</p>
 
       <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
         {!confirm ? (
@@ -165,10 +165,14 @@ function SwitchDialog({ onClose }: { onClose: () => void }) {
   const { copies, live, reload } = useCopies(min);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
-  const use = async (c: BackupCopy) => {
-    setBusy(c.file); setErr("");
-    // Locks the app; the unlock screen then opens the newer copy.
-    try { await api.useBackupCopy(c.file); } catch (e) { setErr(errText(e)); setBusy(""); }
+  const [pending, setPending] = useState<BackupCopy | null>(null);
+  // The copy is proven genuine with your passphrase (and the USB key in use)
+  // before anything is replaced; then the app locks and you unlock the copy.
+  const use = async (c: BackupCopy) => { setErr(""); setPending(c); };
+  const confirm = async (pw: string) => {
+    const c = pending!;
+    setBusy(c.file);
+    try { await api.useBackupCopy(c.file, { passphrase: pw }); } catch (e) { setBusy(""); setPending(null); setErr(errText(e)); throw e; }
   };
   return (
     <Modal wide title="Switch to a newer copy" sub="The vault locks, the newer copy replaces the one on this PC, and you unlock it as usual. The current file is kept next to it." onClose={() => !busy && onClose()}
@@ -180,6 +184,7 @@ function SwitchDialog({ onClose }: { onClose: () => void }) {
         </div></div>
       )}
       {err && <p className="error">{err}</p>}
+      {pending && <PassphraseDialog title="Check this copy" sub="DuoVerrou opens the copy with your USB key and passphrase to make sure it is really yours before switching. A fake or damaged copy is refused." confirmLabel="Check and switch" onClose={() => { setPending(null); }} onSubmit={confirm} />}
     </Modal>
   );
 }

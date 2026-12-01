@@ -1,0 +1,11 @@
+{
+  "name": "duoverrou-extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node ../desktop/node_modules/typescript/bin/tsc -p . && node build.mjs",
+    "check": "node ../desktop/node_modules/typescript/bin/tsc -p . --noEmit",
+    "test": "node test/crypto.test.mjs"
+  }
+}

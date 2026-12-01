@@ -7,7 +7,13 @@ use std::time::Instant;
 use crate::error::{Result, VaultError};
 
 pub const FORMAT_NAME: &str = "DUOVERROU-VAULT";
+/// Version written when a vault is created. Vaults stay at this version
+/// until a feature that older builds cannot handle is first used.
 pub const FORMAT_VERSION: u32 = 1;
+/// Version 2 (D1): adds tagged record kinds (subscriptions, payments, payment
+/// methods) and new login fields. Older builds refuse a v2 vault with
+/// "unsupported format" instead of misreading it or dropping data on save.
+pub const FORMAT_VERSION_V2: u32 = 2;
 /// Most slots a header written by DuoVerrou holds (active + recently revoked).
 /// Older revoked slots are pruned on every write (they hold no key material).
 pub const MAX_SLOTS: usize = 16;
@@ -232,7 +238,7 @@ impl VaultHeader {
     pub fn check_format(&self) -> Result<()> {
         let active = self.slots.iter().filter(|s| s.status == SlotStatus::Active).count();
         if self.format != FORMAT_NAME
-            || self.version != FORMAT_VERSION
+            || !(FORMAT_VERSION..=FORMAT_VERSION_V2).contains(&self.version)
             || self.slots.len() > MAX_HEADER_SLOTS_READ
             || active > MAX_SLOTS
         {

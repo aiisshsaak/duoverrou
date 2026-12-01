@@ -68,14 +68,22 @@ pub struct Inner {
 pub struct Shared {
     pub inner: Arc<Mutex<Inner>>,
     pub data_dir: PathBuf,
+    /// The vault selected on the start screen (several vaults may exist).
+    current: Arc<Mutex<PathBuf>>,
 }
 
 impl Shared {
     pub fn new(data_dir: PathBuf) -> Self {
-        let settings = std::fs::read(data_dir.join("settings.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let path = data_dir.join("settings.json");
+        let settings = match std::fs::read(&path) {
+            Err(_) => Settings::default(),
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| {
+                // Unreadable settings: keep the file for inspection instead of
+                // silently overwriting it, then fall back to (secure) defaults.
+                let _ = std::fs::rename(&path, data_dir.join(format!("settings.unreadable-{}.json", duoverrou_core::vault::now())));
+                Settings::default()
+            }),
+        };
         Shared {
             inner: Arc::new(Mutex::new(Inner {
                 session: None,
@@ -85,12 +93,23 @@ impl Shared {
                 settings,
                 breaches: None,
             })),
+            current: Arc::new(Mutex::new(crate::vaults::initial(&data_dir))),
             data_dir,
         }
     }
 
+    /// File of the selected vault.
     pub fn vault_path(&self) -> PathBuf {
-        self.data_dir.join("vault.dvdb")
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_vault_path(&self, p: PathBuf) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = p;
+    }
+
+    /// True if at least one vault exists on this PC.
+    pub fn any_vault(&self) -> bool {
+        !crate::vaults::files(&self.data_dir).is_empty()
     }
 
     pub fn lock_inner(&self) -> MutexGuard<'_, Inner> {
@@ -99,8 +118,17 @@ impl Shared {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Write atomically (temp file, flush, rename) so a crash never leaves a
+    /// half-written file that would silently reset every setting (audit N-08).
     pub fn save_settings(&self, s: &Settings) -> std::io::Result<()> {
-        std::fs::write(self.data_dir.join("settings.json"), serde_json::to_vec_pretty(s)?)
+        use std::io::Write;
+        let tmp = self.data_dir.join("settings.json.tmp");
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(&serde_json::to_vec_pretty(s)?)?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, self.data_dir.join("settings.json"))
     }
 
     /// Drop the session (zeroizing all keys) and notify the UI.
@@ -114,6 +142,8 @@ impl Shared {
             g.breaches = None;
             g.session.take().is_some()
         };
+        // Browser: per-site fill approvals, open prompts and pending suggestions go too.
+        crate::native::on_lock();
         if had {
             if let Some(app) = app {
                 let _ = app.emit("vault-locked", reason);

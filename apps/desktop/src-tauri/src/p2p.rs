@@ -43,6 +43,97 @@ pub fn folder_path(data_dir: &Path) -> PathBuf {
     data_dir.join("Synced backups")
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PortOwner {
+    Free,
+    Ours(()),
+    Other,
+}
+
+/// Who listens on 127.0.0.1:`port`: nobody, DuoVerrou's bundled
+/// syncthing.exe, or anything else (including processes of other users,
+/// whose image path cannot be read and which are therefore "Other").
+fn port_owner(port: u16) -> PortOwner {
+    let Some(exe) = exe_path() else { return PortOwner::Other };
+    let pids = listener_pids(port);
+    if pids.is_empty() {
+        return PortOwner::Free;
+    }
+    if pids.iter().all(|pid| process_image(*pid).is_some_and(|img| same_file(&img, &exe))) {
+        PortOwner::Ours(())
+    } else {
+        PortOwner::Other
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x.to_string_lossy().eq_ignore_ascii_case(&y.to_string_lossy()),
+        _ => false,
+    }
+}
+
+/// PIDs of every IPv4 TCP listener on `port` (any local address).
+#[cfg(windows)]
+fn listener_pids(port: u16) -> Vec<u32> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER};
+    use windows_sys::Win32::Networking::WinSock::AF_INET;
+    let mut size: u32 = 0;
+    // SAFETY: first call only reports the required buffer size.
+    unsafe { GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+    // u32 buffer: correctly aligned for MIB_TCPTABLE_OWNER_PID.
+    let mut buf = vec![0u32; (size as usize).div_ceil(4) + 64];
+    size = (buf.len() * 4) as u32;
+    // SAFETY: buffer is large enough and aligned; the API fills the table.
+    let rc = unsafe { GetExtendedTcpTable(buf.as_mut_ptr().cast(), &mut size, 0, AF_INET as u32, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+    if rc != 0 {
+        return vec![u32::MAX]; // unknown: treat as "someone else"
+    }
+    // SAFETY: the API wrote a valid table with dwNumEntries rows.
+    let table = unsafe { &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID) };
+    let rows = unsafe { std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize) };
+    rows.iter().filter(|r| u16::from_be(r.dwLocalPort as u16) == port).map(|r| r.dwOwningPid).collect()
+}
+
+#[cfg(not(windows))]
+fn listener_pids(_port: u16) -> Vec<u32> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+fn process_image(pid: u32) -> Option<PathBuf> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: handle checked and closed; buffer length passed in/out.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    }
+}
+
+#[cfg(not(windows))]
+fn process_image(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
+/// Move the private instance's web interface to a new free loopback port.
+fn move_gui_port(data_dir: &Path) -> Result<(), String> {
+    let cfg = home(data_dir).join("config.xml");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
+    let xml = std::fs::read_to_string(&cfg).map_err(|e| e.to_string())?;
+    let gui = between(&xml, "<gui ", "</gui>").ok_or("Unexpected Syncthing settings.")?;
+    let old = between(gui, "<address>", "</address>").ok_or("Unexpected Syncthing settings.")?.to_string();
+    let xml = xml.replacen(&format!("<address>{old}</address>"), &format!("<address>127.0.0.1:{port}</address>"), 1);
+    std::fs::write(&cfg, xml).map_err(|e| e.to_string())
+}
+
 fn hidden(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
@@ -70,6 +161,7 @@ fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
 pub struct Api {
     base: String,
     key: String,
+    port: u16,
     agent: ureq::Agent,
 }
 
@@ -83,8 +175,20 @@ impl Api {
         if !addr.starts_with("127.0.0.1:") || key.is_empty() {
             return None;
         }
+        let port: u16 = addr.strip_prefix("127.0.0.1:")?.parse().ok()?;
         let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).build().into();
-        Some(Api { base: format!("http://{addr}"), key, agent })
+        Some(Api { base: format!("http://{addr}"), key, port, agent })
+    }
+
+    /// The endpoint, only if the process listening on its port is DuoVerrou's
+    /// own bundled syncthing.exe (audit N-01). The API key is never sent to
+    /// anything else: another program or another Windows user could have
+    /// taken the port to collect the key.
+    pub fn connect(data_dir: &Path) -> Option<Api> {
+        let api = Api::load(data_dir)?;
+        let exe = exe_path()?;
+        let _ = &exe;
+        (cfg!(not(windows)) || port_owner(api.port) == PortOwner::Ours(())).then_some(api)
     }
 
     fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -131,7 +235,11 @@ fn ensure_generated(exe: &Path, data_dir: &Path) -> Result<(), String> {
         return Ok(());
     }
     std::fs::create_dir_all(&h).map_err(|e| e.to_string())?;
-    let out = hidden(Command::new(exe).arg("generate").arg(format!("--home={}", h.display())))
+    // GUI credentials are set at creation, so the web interface is never
+    // open without a password, not even for the first seconds (audit N-09).
+    let mut pw = [0u8; 24];
+    getrandom_fill(&mut pw)?;
+    let out = hidden(Command::new(exe).arg("generate").arg(format!("--home={}", h.display())).arg("--gui-user=duoverrou").arg(format!("--gui-password={}", hex::encode(pw))))
         .output()
         .map_err(|e| format!("Could not start Syncthing: {e}"))?;
     if !out.status.success() || !cfg.is_file() {
@@ -159,8 +267,21 @@ pub fn start(data_dir: &Path) -> Result<Api, String> {
     let exe = exe_path().ok_or("Syncthing is not included in this copy of DuoVerrou. Reinstall DuoVerrou.")?;
     verify_exe(&exe)?;
     ensure_generated(&exe, data_dir)?;
-    let api = Api::load(data_dir).ok_or("Unexpected Syncthing settings.")?;
-    if !api.ping() {
+    let mut api = Api::load(data_dir).ok_or("Unexpected Syncthing settings.")?;
+    match port_owner(api.port) {
+        PortOwner::Ours(()) => {}
+        owner => {
+            // Port taken by something else (audit N-01), or still the
+            // well-known default 8384 from an older configuration (N-14):
+            // move to a fresh random port before starting. The key is never
+            // sent to whoever holds the old one.
+            if owner == PortOwner::Other || api.port == 8384 {
+                move_gui_port(data_dir)?;
+                api = Api::load(data_dir).ok_or("Unexpected Syncthing settings.")?;
+            }
+        }
+    }
+    if port_owner(api.port) != PortOwner::Ours(()) {
         // No inherited handles: Syncthing outlives DuoVerrou and must not hold
         // its console or pipes open.
         hidden(Command::new(&exe).args(serve_args(data_dir)))
@@ -170,7 +291,7 @@ pub fn start(data_dir: &Path) -> Result<Api, String> {
             .spawn()
             .map_err(|e| format!("Could not start Syncthing: {e}"))?;
         let t = Instant::now();
-        while !api.ping() {
+        while !(port_owner(api.port) == PortOwner::Ours(()) && api.ping()) {
             if t.elapsed() > Duration::from_secs(20) {
                 return Err("Syncthing did not start. Restart your computer and try again.".into());
             }
@@ -215,7 +336,7 @@ fn configure(api: &Api, data_dir: &Path) -> Result<(), String> {
 }
 
 pub fn stop(data_dir: &Path) {
-    if let Some(api) = Api::load(data_dir) {
+    if let Some(api) = Api::connect(data_dir) {
         let _ = api.call("POST", "/rest/system/shutdown", None);
     }
 }
@@ -225,13 +346,21 @@ pub fn stop(data_dir: &Path) {
 /// headless `--start-sync` mode rather than syncthing.exe directly, so the
 /// bundled binary's hash is verified before every launch, sign-in included.
 pub fn set_autostart(data_dir: &Path, on: bool) -> Result<(), String> {
-    let mut cmd = Command::new("reg");
+    set_autostart_value(data_dir, on, RUN_VALUE)
+}
+
+/// `value` is the registry value name; tests use their own name so they can
+/// never touch the user's real sign-in entry (audit N-07).
+fn set_autostart_value(data_dir: &Path, on: bool, value: &str) -> Result<(), String> {
+    // Full path: never resolve "reg" through the search path.
+    let reg = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("reg.exe");
+    let mut cmd = Command::new(reg);
     if on {
         let app = std::env::current_exe().map_err(|e| e.to_string())?;
         let line = format!("\"{}\" {START_SYNC_ARG} \"{}\"", app.display(), data_dir.display());
-        cmd.args(["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &line, "/f"]);
+        cmd.args(["add", RUN_KEY, "/v", value, "/t", "REG_SZ", "/d", &line, "/f"]);
     } else {
-        cmd.args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
+        cmd.args(["delete", RUN_KEY, "/v", value, "/f"]);
     }
     let out = hidden(&mut cmd).output().map_err(|e| e.to_string())?;
     if on && !out.status.success() {
@@ -302,7 +431,7 @@ pub fn view(data_dir: &Path, enabled: bool) -> SyncView {
     if !enabled {
         return v;
     }
-    let Some(api) = Api::load(data_dir).filter(|a| a.ping()) else { return v };
+    let Some(api) = Api::connect(data_dir).filter(|a| a.ping()) else { return v };
     v.running = true;
     let status = api.call("GET", "/rest/system/status", None).unwrap_or(Value::Null);
     let my = status["myID"].as_str().map(str::to_string);
@@ -339,7 +468,7 @@ pub fn view(data_dir: &Path, enabled: bool) -> SyncView {
 /// Pair a device and share the backup folder with it.
 pub fn add_device(data_dir: &Path, id: &str, name: &str) -> Result<(), String> {
     let id = normalize_device_id(id).ok_or("That is not a valid device ID. It looks like XXXXXXX-XXXXXXX-… (8 groups of 7 letters and digits).")?;
-    let api = Api::load(data_dir).filter(|a| a.ping()).ok_or("Device sync is not running.")?;
+    let api = Api::connect(data_dir).filter(|a| a.ping()).ok_or("Device sync is not running.")?;
     let name = if name.trim().is_empty() { "My device" } else { name.trim() };
     api.call("POST", "/rest/config/devices", Some(json!({ "deviceID": id, "name": name })))?;
     let folder = api.call("GET", &format!("/rest/config/folders/{FOLDER_ID}"), None)?;
@@ -353,14 +482,14 @@ pub fn add_device(data_dir: &Path, id: &str, name: &str) -> Result<(), String> {
 
 pub fn remove_device(data_dir: &Path, id: &str) -> Result<(), String> {
     let id = normalize_device_id(id).ok_or("Invalid device ID.")?;
-    let api = Api::load(data_dir).filter(|a| a.ping()).ok_or("Device sync is not running.")?;
+    let api = Api::connect(data_dir).filter(|a| a.ping()).ok_or("Device sync is not running.")?;
     api.call("DELETE", &format!("/rest/config/devices/{id}"), None)?;
     Ok(())
 }
 
 pub fn dismiss_pending(data_dir: &Path, id: &str) -> Result<(), String> {
     let id = normalize_device_id(id).ok_or("Invalid device ID.")?;
-    let api = Api::load(data_dir).filter(|a| a.ping()).ok_or("Device sync is not running.")?;
+    let api = Api::connect(data_dir).filter(|a| a.ping()).ok_or("Device sync is not running.")?;
     api.call("DELETE", &format!("/rest/cluster/pending/devices?device={id}"), None)?;
     Ok(())
 }
@@ -463,10 +592,17 @@ mod tests {
         std::fs::write(folder_path(&a).join("0123abcd.dvbackup"), b"SYNTHETIC encrypted backup bytes").unwrap();
         let arrived = folder_path(&b).join("0123abcd.dvbackup");
         let t = Instant::now();
-        while !arrived.is_file() && t.elapsed() < Duration::from_secs(120) {
+        while !arrived.is_file() && t.elapsed() < Duration::from_secs(45) {
             std::thread::sleep(Duration::from_millis(500));
         }
         let ok = arrived.is_file();
+        for (n, d) in [("A", &a), ("B", &b)] {
+            let api = Api::connect(d).expect("connect");
+            eprintln!("DIAG {n} folder cfg devices: {}", api.call("GET", &format!("/rest/config/folders/{FOLDER_ID}"), None).unwrap()["devices"]);
+            eprintln!("DIAG {n} db status: {}", api.call("GET", &format!("/rest/db/status?folder={FOLDER_ID}"), None).unwrap());
+            eprintln!("DIAG {n} pending folders: {}", api.call("GET", "/rest/cluster/pending/folders", None).unwrap());
+            eprintln!("DIAG {n} folder errors: {}", api.call("GET", &format!("/rest/folder/errors?folder={FOLDER_ID}"), None).unwrap());
+        }
         let connected = view(&a, true).devices.iter().any(|d| d.connected);
         stop(&a);
         stop(&b);
@@ -480,19 +616,22 @@ mod tests {
     #[test]
     #[ignore]
     fn autostart_entry_round_trip() {
-        let exe_dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-        let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/syncthing-x86_64-pc-windows-msvc.exe");
-        std::fs::copy(&bundled, exe_dir.join("syncthing.exe")).unwrap();
+        // Uses its own value name: the user's real "DuoVerrou Sync" entry is
+        // never read, written or deleted by tests (audit N-07).
+        const TEST_VALUE: &str = "DuoVerrou Sync (test only)";
+        let real_before = Command::new("reg").args(["query", RUN_KEY, "/v", RUN_VALUE]).output().unwrap().stdout;
         let dir = std::env::temp_dir().join("dv p2p autostart");
-        set_autostart(&dir, true).unwrap();
-        let out = Command::new("reg").args(["query", RUN_KEY, "/v", RUN_VALUE]).output().unwrap();
+        set_autostart_value(&dir, true, TEST_VALUE).unwrap();
+        let out = Command::new("reg").args(["query", RUN_KEY, "/v", TEST_VALUE]).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).to_string();
-        set_autostart(&dir, false).unwrap();
-        let gone = !Command::new("reg").args(["query", RUN_KEY, "/v", RUN_VALUE]).output().unwrap().status.success();
+        set_autostart_value(&dir, false, TEST_VALUE).unwrap();
+        let gone = !Command::new("reg").args(["query", RUN_KEY, "/v", TEST_VALUE]).output().unwrap().status.success();
+        let real_after = Command::new("reg").args(["query", RUN_KEY, "/v", RUN_VALUE]).output().unwrap().stdout;
         println!("{text}");
         assert!(text.contains("\" --start-sync \""), "{text}");
         assert!(!text.contains("syncthing.exe"), "sign-in must go through DuoVerrou's hash check: {text}");
         assert!(text.contains("dv p2p autostart"));
         assert!(gone);
+        assert_eq!(real_before, real_after, "the real sign-in entry must be untouched");
     }
 }

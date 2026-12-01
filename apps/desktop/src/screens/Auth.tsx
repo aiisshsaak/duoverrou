@@ -1,6 +1,6 @@
 import { DeviceSync } from "./DeviceSync";
 import { useEffect, useState } from "react";
-import { api, errText, integrityIssue, pickFolder, type AppStatus, type Drive, type IntegrityIssue } from "../api";
+import { api, errText, integrityIssue, pickFolder, type AppStatus, type Drive, type IntegrityIssue, type VaultRef } from "../api";
 import { IntegrityDialog } from "./Integrity";
 import { Field, Icon, Logo, RecoveryCodeCheck, RecoveryCodeView, Spinner, StrengthMeter, PasswordInput } from "../components/ui";
 
@@ -37,10 +37,15 @@ function NoDrives({ text }: { text: string }) {
 }
 
 export function AuthScreens({ status, lockMsg, onUnlocked, onChanged }: { status: AppStatus; lockMsg: string; onUnlocked: () => void; onChanged: () => void }) {
-  const [mode, setMode] = useState<"welcome" | "create" | "restore">("welcome");
-  if (status.vault_exists) return <Unlock lockMsg={lockMsg} onUnlocked={onUnlocked} />;
-  if (mode === "create") return <CreateWizard onDone={onUnlocked} onBack={() => setMode("welcome")} />;
-  if (mode === "restore") return <Restore onBack={() => setMode("welcome")} onRestored={onChanged} />;
+  const hasVaults = status.vault_count > 0;
+  // After an automatic lock, go straight back to unlocking the same vault;
+  // when the app opens, ask: unlock a vault, or create a new one.
+  const [mode, setMode] = useState<"welcome" | "unlock" | "create" | "restore">(hasVaults && lockMsg ? "unlock" : "welcome");
+  const back = () => { setMode("welcome"); onChanged(); };
+  if (mode === "unlock" && status.vault_exists) return <Unlock lockMsg={lockMsg} vaultName={status.vault_name} onUnlocked={onUnlocked} onBack={back} />;
+  if (mode === "create") return <CreateWizard firstVault={!hasVaults} onDone={onUnlocked} onBack={back} />;
+  if (mode === "restore") return <Restore onBack={back} onRestored={() => { onChanged(); setMode("unlock"); }} />;
+  if (hasVaults) return <Start lockMsg={lockMsg} onUnlock={() => { onChanged(); setMode("unlock"); }} onCreate={() => setMode("create")} onRestore={() => setMode("restore")} />;
   return (
     <div className="center-screen">
       <div className="auth-card wide">
@@ -62,9 +67,51 @@ export function AuthScreens({ status, lockMsg, onUnlocked, onChanged }: { status
   );
 }
 
+// ------------------------------------------------------------------ start (vaults exist)
+
+/** Shown when DuoVerrou opens: unlock one of the vaults on this PC, or create a new one. */
+function Start({ lockMsg, onUnlock, onCreate, onRestore }: { lockMsg: string; onUnlock: () => void; onCreate: () => void; onRestore: () => void }) {
+  const [vaults, setVaults] = useState<VaultRef[]>([]);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.vaults().then(setVaults).catch(() => {}); }, []);
+  const open = async (v: VaultRef) => {
+    setErr("");
+    try { await api.selectVault(v.file); onUnlock(); } catch (e) { setErr(errText(e)); }
+  };
+  return (
+    <div className="center-screen">
+      <div className="auth-card">
+        <Logo size={44} />
+        <h1>Welcome back</h1>
+        <p className="lead">{vaults.length > 1 ? "Choose the vault to unlock, or create a new one." : "Unlock your vault, or create a new one."}</p>
+        {lockMsg && <div className="banner info" style={{ marginBottom: 16 }}><Icon name="lock" /><div className="b-text">{lockMsg}</div></div>}
+        <div className="col">
+          {vaults.map((v) => (
+            <button key={v.file} type="button" className={`drive-option ${v.current ? "selected" : ""}`} onClick={() => open(v)}>
+              <Icon name="vault" size={22} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600 }}>{v.name}</div>
+                <div className="small muted mono">ID {v.vault_id.slice(0, 8)}…</div>
+              </div>
+              <span className="btn primary sm"><Icon name="lock" size={14} />Unlock</span>
+            </button>
+          ))}
+        </div>
+        {err && <p className="error">{err}</p>}
+        <div className="divider" />
+        <div className="col" style={{ gap: 8 }}>
+          <button className="btn block" onClick={onCreate}><Icon name="plus" size={16} />Create a new vault</button>
+          <button className="btn ghost block" onClick={onRestore}>Restore a vault from a backup</button>
+        </div>
+        <p className="small muted" style={{ marginBottom: 0 }}>Each vault has its own USB keys, passphrase and recovery code. Creating a new vault never changes your existing ones.</p>
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ unlock
 
-function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => void }) {
+function Unlock({ lockMsg, vaultName, onUnlocked, onBack }: { lockMsg: string; vaultName: string; onUnlocked: () => void; onBack: () => void }) {
   const drives = useDrives();
   const withKey = drives.filter((d) => d.key_status === "active");
   const unusable = drives.filter((d) => d.key_status === "revoked" || d.key_status === "invalid");
@@ -98,11 +145,12 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
       <div className="auth-card">
         <Logo size={44} />
         <h1>{recovery ? "Recover access" : "Unlock your vault"}</h1>
+        {vaultName && <div className="tag neutral" style={{ marginBottom: 10 }}>{vaultName}</div>}
         <p className="lead">{recovery ? "Enter the paper recovery code you wrote down when you created the vault." : "Insert one of your DuoVerrou USB keys and enter your master passphrase."}</p>
         {switched
           ? <div className="banner ok" style={{ marginBottom: 16 }}><Icon name="check" /><div className="b-text">Switched to the backup copy. Unlock it with your USB key and passphrase.</div></div>
           : lockMsg && <div className="banner info" style={{ marginBottom: 16 }}><Icon name="lock" /><div className="b-text">{lockMsg}</div></div>}
-        {issue && <IntegrityDialog issue={issue} onCancel={() => setIssue(null)} onOpenAnyway={() => attempt(true)} onSwitched={() => { setIssue(null); setSwitched(true); }} />}
+        {issue && <IntegrityDialog issue={issue} creds={recovery ? { recoveryCode: code } : { driveRoot: selected?.root, passphrase: pw }} onCancel={() => setIssue(null)} onOpenAnyway={() => attempt(true)} onSwitched={() => { setIssue(null); setSwitched(true); }} />}
         {!recovery ? (
           <div className="col" style={{ gap: 14 }}>
             {withKey.length === 0 ? (
@@ -117,6 +165,7 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
             {err && <div className="error">{err}</div>}
             <button className="btn primary lg block" disabled={!selected || !pw || busy} onClick={unlock}>{busy ? <><Spinner /> Deriving key…</> : <><Icon name="lock" size={16} /> Unlock</>}</button>
             <button className="btn ghost" onClick={() => { setRecovery(true); setErr(""); }}>Forgot passphrase or lost all USB keys?</button>
+            <button className="btn ghost" onClick={onBack}>← All vaults / create a new vault</button>
           </div>
         ) : (
           <div className="col" style={{ gap: 14 }}>
@@ -135,9 +184,10 @@ function Unlock({ lockMsg, onUnlocked }: { lockMsg: string; onUnlocked: () => vo
 
 // ------------------------------------------------------------------ create
 
-function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
+function CreateWizard({ firstVault, onDone, onBack }: { firstVault: boolean; onDone: () => void; onBack: () => void }) {
   const drives = useDrives();
   const [step, setStep] = useState(0);
+  const [name, setName] = useState(firstVault ? "My vault" : "");
   const [root, setRoot] = useState("");
   const [label, setLabel] = useState("USB 01 — Master");
   const [pw, setPw] = useState("");
@@ -151,13 +201,14 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
   const [checkOk, setCheckOk] = useState(false);
 
   useEffect(() => { api.strength(pw).then(setBits).catch(() => {}); }, [pw]);
-  const usable = drives.filter((d) => !d.has_key);
+  // One stick can carry keys for several vaults (each in its own key file).
+  const usable = drives;
   const pwOk = [...pw].length >= 12 && pw === pw2 && bits >= 50;
 
   const create = async () => {
     setBusy(true); setErr("");
     try {
-      const r = await api.createVault(pw, root, label);
+      const r = await api.createVault(pw, root, label, name);
       setPw(""); setPw2("");
       setCode(r.recovery_code);
       setStep(3);
@@ -169,16 +220,21 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
       <div className="auth-card wide">
         <div className="steps">{[0, 1, 2, 3, 4].map((i) => <span key={i} className={i <= step ? "on" : ""} />)}</div>
         {step === 0 && <>
-          <h1>Choose your master USB key</h1>
+          <h1>{firstVault ? "Choose your master USB key" : "Create a new vault"}</h1>
+          {!firstVault && <>
+            <Field label="Name of the new vault" hint="Shown on the start screen, e.g. Personal, Work, Family. Visible without unlocking."><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Work" /></Field>
+            <div style={{ height: 14 }} />
+            <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Master USB key for this vault</h3>
+          </>}
           <p className="lead">Any ordinary USB stick works. DuoVerrou writes one small key file to a <span className="mono">DUOVERROU</span> folder; your other files are not touched.</p>
           <div className="col">
             {usable.length === 0 && <NoDrives text="Insert the USB stick you will use every day." />}
-            {usable.map((d) => <DriveOption key={d.root} d={d} selected={root === d.root} onClick={() => setRoot(d.root)} note="Ready to become your master key" />)}
+            {usable.map((d) => <DriveOption key={d.root} d={d} selected={root === d.root} onClick={() => setRoot(d.root)} note={d.has_key || d.other_vault_keys ? "Already holds a key for another vault. It can hold this one too." : "Ready to become your master key"} />)}
           </div>
           <div style={{ height: 14 }} />
           <Field label="Name for this key" hint="Only stored encrypted inside your vault."><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
           <div className="banner" style={{ marginTop: 14 }}><Icon name="info" /><div className="b-text">A USB key file can be copied like any file. That is why DuoVerrou always requires your passphrase as well — and why you can revoke a key at any time.</div></div>
-          <div className="modal-foot"><button className="btn ghost" onClick={onBack}>Back</button><button className="btn primary" disabled={!usable.some((d) => d.root === root)} onClick={() => setStep(1)}>Continue</button></div>
+          <div className="modal-foot"><button className="btn ghost" onClick={onBack}>Back</button><button className="btn primary" disabled={!usable.some((d) => d.root === root) || (!firstVault && !name.trim())} onClick={() => setStep(1)}>Continue</button></div>
         </>}
         {step === 1 && <>
           <h1>Create your master passphrase</h1>
@@ -197,6 +253,7 @@ function CreateWizard({ onDone, onBack }: { onDone: () => void; onBack: () => vo
           <h1>Ready to create your vault</h1>
           <p className="lead">DuoVerrou will now lock your vault with your passphrase and this USB key, and give you a paper recovery code.</p>
           <div className="card"><div className="kv">
+            {!firstVault && <><div className="k">Vault</div><div className="v">{name}</div></>}
             <div className="k">USB key</div><div className="v">“{label}” on {drives.find((d) => d.root === root)?.label}</div>
             <div className="k">Passphrase</div><div className="v">Set ✓</div>
             <div className="k">Takes about</div><div className="v">A few seconds</div>

@@ -7,6 +7,8 @@ mod primitives;
 mod vault_tests;
 mod integrity_tests;
 mod audit_tests;
+mod audit2_tests;
+mod finance_tests;
 
 use std::path::PathBuf;
 use tempfile::TempDir;

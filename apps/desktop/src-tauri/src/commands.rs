@@ -143,6 +143,9 @@ pub async fn list_drives(state: State<'_, Shared>) -> R<Vec<DriveView>> {
 #[derive(Serialize)]
 pub struct AppStatus {
     vault_exists: bool,
+    /// Number of vaults on this PC and the selected one's display name.
+    vault_count: usize,
+    vault_name: String,
     unlocked: bool,
     vault_id: Option<String>,
     dev_simulated_usb: bool,
@@ -151,8 +154,12 @@ pub struct AppStatus {
 #[tauri::command]
 pub fn app_status(state: State<'_, Shared>) -> AppStatus {
     let sh = state.inner();
+    let current = sh.vault_path();
+    let vaults = crate::vaults::list(&sh.data_dir, &current);
     AppStatus {
-        vault_exists: sh.vault_path().exists(),
+        vault_exists: current.exists(),
+        vault_count: vaults.len(),
+        vault_name: vaults.iter().find(|v| v.current).map(|v| v.name.clone()).unwrap_or_default(),
         unlocked: sh.lock_inner().session.is_some(),
         vault_id: current_vault_id(sh),
         dev_simulated_usb: cfg!(debug_assertions) && std::env::var("DUOVERROU_DEV_SIMULATED_USB").is_ok(),
@@ -208,12 +215,16 @@ pub struct Created {
 }
 
 #[tauri::command]
-pub async fn create_vault(app: AppHandle, state: State<'_, Shared>, passphrase: String, drive_root: String, label: String) -> R<Created> {
+pub async fn create_vault(app: AppHandle, state: State<'_, Shared>, passphrase: String, drive_root: String, label: String, name: Option<String>) -> R<Created> {
     let sh = state.inner().clone();
     let passphrase = Zeroizing::new(passphrase);
     blocking(move || {
+        if sh.lock_inner().session.is_some() {
+            return Err("Lock the open vault first.".into());
+        }
         let root = resolve_drive(&drive_root)?;
-        let path = sh.vault_path();
+        // Always a new file: an existing vault is never replaced.
+        let (file, path) = crate::vaults::new_path(&sh.data_dir);
         let (session, code) = duoverrou_core::create_vault(duoverrou_core::CreateOptions {
             path: &path,
             passphrase: &passphrase,
@@ -222,6 +233,9 @@ pub async fn create_vault(app: AppHandle, state: State<'_, Shared>, passphrase: 
             kdf: KdfPolicy::production(),
         })
         .map_err(msg)?;
+        sh.set_vault_path(path);
+        let _ = crate::vaults::set_name(&sh.data_dir, &file, name.as_deref().unwrap_or_default());
+        let _ = crate::vaults::set_last(&sh.data_dir, &file);
         install_session(&sh, &app, session)?;
         Ok(Created { recovery_code: code.display().to_string() })
     })
@@ -313,6 +327,18 @@ pub struct EntryForm {
     category: String,
     classification: Classification,
     expires_after_days: Option<u32>,
+    // Format v2 fields. `None` = keep the stored value (older UI versions
+    // do not send them). For `subscription_id`, an empty string clears it.
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    favourite: Option<bool>,
+    #[serde(default)]
+    subscription_id: Option<String>,
 }
 
 impl Drop for EntryForm {
@@ -339,7 +365,10 @@ fn apply_form(form: &EntryForm, base: Option<&EntryInput>) -> R<EntryInput> {
     if form.title.trim().is_empty() {
         return Err("A name is required.".into());
     }
-    let mut e = EntryInput::default();
+    // Start from the stored entry so fields this form does not show (format
+    // v2: url, display name, tags, favourite, subscription link, related
+    // domains) are kept on edit instead of being silently dropped.
+    let mut e = base.cloned().unwrap_or_default();
     e.title = form.title.trim().to_string();
     e.domain = normalize_domain(&form.domain);
     e.username = form.username.trim().to_string();
@@ -363,6 +392,21 @@ fn apply_form(form: &EntryForm, base: Option<&EntryInput>) -> R<EntryInput> {
         (None, Some(b)) => b.totp_info.clone(),
         (None, None) => String::new(),
     };
+    if let Some(u) = &form.url {
+        e.url = u.trim().to_string();
+    }
+    if let Some(d) = &form.display_name {
+        e.display_name = d.trim().to_string();
+    }
+    if let Some(t) = &form.tags {
+        e.tags = t.clone();
+    }
+    if let Some(f) = form.favourite {
+        e.favourite = f;
+    }
+    if let Some(s) = &form.subscription_id {
+        e.subscription_id = Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    }
     Ok(e)
 }
 
@@ -390,6 +434,12 @@ pub struct EntryDetail {
     recovery_codes_count: usize,
     has_totp: bool,
     history: Vec<u64>,
+    url: String,
+    display_name: String,
+    tags: Vec<String>,
+    favourite: bool,
+    subscription_id: Option<String>,
+    related_domains: Vec<String>,
 }
 
 #[tauri::command]
@@ -414,6 +464,12 @@ pub fn entry_detail(state: State<'_, Shared>, id: String) -> R<EntryDetail> {
             recovery_codes_count: e.data.recovery_codes.len(),
             has_totp: !e.data.totp_info.is_empty(),
             history: e.password_history.iter().map(|h| h.replaced_at).collect(),
+            url: e.data.url.clone(),
+            display_name: e.data.display_name.clone(),
+            tags: e.data.tags.clone(),
+            favourite: e.data.favourite,
+            subscription_id: e.data.subscription_id.clone(),
+            related_domains: e.data.related_domains.iter().map(|r| r.domain.clone()).collect(),
         })
     })
 }
@@ -599,8 +655,8 @@ pub async fn write_backup(state: State<'_, Shared>, drive_root: String) -> R<Str
     .await
 }
 
-/// Restore the encrypted backup from a recovery USB onto this computer
-/// (only when no vault exists yet).
+/// Restore the encrypted backup from a recovery USB onto this computer, as an
+/// additional vault (existing vaults are never replaced).
 #[tauri::command]
 pub async fn restore_backup(state: State<'_, Shared>, drive_root: String) -> R<()> {
     let sh = state.inner().clone();
@@ -613,8 +669,7 @@ pub async fn restore_backup(state: State<'_, Shared>, drive_root: String) -> R<(
             .map(|e| e.path())
             .find(|p| p.extension().is_some_and(|x| x == "dvbackup"))
             .ok_or("No DuoVerrou backup on this drive.")?;
-        duoverrou_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
-        Ok(())
+        restore_as_new_vault(&sh, &backup)
     })
     .await
 }
@@ -781,6 +836,48 @@ mod tests {
         assert_eq!(normalize_domain("  EXAMPLE.org/path "), "example.org");
         assert_eq!(normalize_domain(""), "");
     }
+
+    #[test]
+    fn editing_a_login_keeps_fields_the_form_does_not_show() {
+        use super::{apply_form, EntryForm};
+        use duoverrou_core::entry::{Classification, EntryInput, RelatedDomain};
+        let mut base = EntryInput::default();
+        base.title = "Synthetic".into();
+        base.password = "synthetic-pw".into();
+        base.url = "https://login.example.test/".into();
+        base.display_name = "Work".into();
+        base.tags = vec!["synthetic".into()];
+        base.favourite = true;
+        base.subscription_id = Some("ab".repeat(16));
+        base.related_domains = vec![RelatedDomain { domain: "id.example.test".into(), approved_at: 7 }];
+        let form = EntryForm {
+            title: "Renamed".into(),
+            domain: "example.test".into(),
+            username: String::new(),
+            password: None,
+            email: String::new(),
+            notes: String::new(),
+            recovery_codes: None,
+            totp_info: None,
+            category: String::new(),
+            classification: Classification::Normal,
+            expires_after_days: None,
+            url: None,
+            display_name: None,
+            tags: None,
+            favourite: None,
+            subscription_id: None,
+        };
+        let e = apply_form(&form, Some(&base)).unwrap();
+        assert_eq!(e.title, "Renamed");
+        assert_eq!(e.password, "synthetic-pw");
+        assert_eq!(e.url, base.url);
+        assert_eq!(e.display_name, "Work");
+        assert_eq!(e.tags, base.tags);
+        assert!(e.favourite);
+        assert_eq!(e.subscription_id, base.subscription_id);
+        assert_eq!(e.related_domains, base.related_domains);
+    }
 }
 
 // ------------------------------------------------------------------ automatic & cloud backups
@@ -881,7 +978,7 @@ pub fn remove_backup_folder(state: State<'_, Shared>, path: String) -> R<Setting
 /// need it unlocked. Before a vault exists (restoring on a new PC) they are
 /// allowed, since there is nothing on this PC to protect yet.
 fn may_change_sync(sh: &Shared) -> R<()> {
-    if sh.vault_path().exists() && sh.lock_inner().session.is_none() {
+    if sh.any_vault() && sh.lock_inner().session.is_none() {
         return Err("Unlock your vault first.".into());
     }
     Ok(())
@@ -968,6 +1065,44 @@ pub async fn sync_dismiss_pending(state: State<'_, Shared>, id: String) -> R<cra
     .await
 }
 
+/// Install a backup as an additional vault on this PC (it stays locked).
+/// Existing vaults are never replaced; a vault already on this PC is refused
+/// (use "Use this copy" in Backups to replace a vault with a newer copy).
+fn restore_as_new_vault(sh: &Shared, backup: &std::path::Path) -> R<()> {
+    if sh.lock_inner().session.is_some() {
+        return Err("Lock the open vault first.".into());
+    }
+    let info = duoverrou_core::inspect_backup(backup).map_err(msg)?;
+    if crate::vaults::contains_vault_id(&sh.data_dir, &info.vault_id) {
+        return Err("This vault is already on this PC.".into());
+    }
+    let (file, dest) = crate::vaults::new_path(&sh.data_dir);
+    duoverrou_core::restore_backup(backup, &dest).map_err(msg)?;
+    sh.set_vault_path(dest);
+    let _ = crate::vaults::set_last(&sh.data_dir, &file);
+    Ok(())
+}
+
+// ------------------------------------------------------------------ several vaults
+
+#[tauri::command]
+pub fn list_vaults(state: State<'_, Shared>) -> Vec<crate::vaults::VaultRef> {
+    crate::vaults::list(&state.data_dir, &state.vault_path())
+}
+
+/// Choose which vault the start screen unlocks. Only while locked, and only
+/// one of the vaults DuoVerrou itself lists.
+#[tauri::command]
+pub fn select_vault(state: State<'_, Shared>, file: String) -> R<()> {
+    if state.lock_inner().session.is_some() {
+        return Err("Lock the open vault first.".into());
+    }
+    let path = crate::vaults::resolve(&state.data_dir, &file).ok_or("That vault is no longer on this PC.")?;
+    state.set_vault_path(path);
+    let _ = crate::vaults::set_last(&state.data_dir, &file);
+    Ok(())
+}
+
 /// Restore on a clean PC from a backup folder (e.g. OneDrive). Picks the most
 /// recent DuoVerrou backup in that folder.
 #[tauri::command]
@@ -983,8 +1118,7 @@ pub async fn restore_from_folder(state: State<'_, Shared>, path: String) -> R<()
             .max_by_key(|(g, m, _)| (*g, *m)) // newest version first, then newest file
             .map(|(_, _, p)| p)
             .ok_or("No DuoVerrou backup was found in that folder.")?;
-        duoverrou_core::restore_backup(&backup, &sh.vault_path()).map_err(msg)?;
-        Ok(())
+        restore_as_new_vault(&sh, &backup)
     })
     .await
 }
@@ -1069,11 +1203,23 @@ pub async fn list_backup_copies(state: State<'_, Shared>) -> R<CopiesView> {
 }
 
 /// Replace this PC's vault with one of the backup copies (normally a newer
-/// one). The current vault file is kept as `vault.replaced-<time>.dvdb` in
-/// the data folder. Locks the app first; the user then unlocks the copy.
+/// one). The copy is first proven genuine by unlocking a staged copy with the
+/// user's USB key + passphrase or the recovery code: a backup's version number
+/// is public and can be forged, so it alone never justifies replacing a
+/// working vault (audit N-02). Only then is the current vault kept aside as
+/// `vault.replaced-<time>.dvdb` and the verified copy put in its place.
 #[tauri::command]
-pub async fn use_backup_copy(app: AppHandle, state: State<'_, Shared>, file: String) -> R<()> {
+pub async fn use_backup_copy(
+    app: AppHandle,
+    state: State<'_, Shared>,
+    file: String,
+    passphrase: Option<String>,
+    drive_root: Option<String>,
+    recovery_code: Option<String>,
+) -> R<()> {
     let sh = state.inner().clone();
+    let passphrase = passphrase.map(Zeroizing::new);
+    let recovery_code = recovery_code.map(Zeroizing::new);
     blocking(move || {
         // Only a copy the backend itself found is accepted.
         let view = backup_copies(&sh)?;
@@ -1083,13 +1229,33 @@ pub async fn use_backup_copy(app: AppHandle, state: State<'_, Shared>, file: Str
         if copy.generation < view.live_generation {
             return Err("That copy is older than the vault on this PC.".into());
         }
-        sh.lock_now(Some(&app), "replaced_with_copy");
         let live = sh.vault_path();
+        let staged = sh.data_dir.join("vault.verifying.dvdb");
+        let copy_path = std::path::Path::new(&copy.file);
+        if let Some(code) = recovery_code.as_ref() {
+            duoverrou_core::vault::stage_verified_copy_recovery(copy_path, &staged, code).map_err(msg)?;
+        } else {
+            let pw = passphrase.as_ref().ok_or("Enter your passphrase to check this copy.")?;
+            let key = match drive_root {
+                Some(root) => {
+                    let root = resolve_drive(&root)?;
+                    let vid = LockedVault::open(&live).map_err(msg)?.vault_id();
+                    KeyFile::path_for(&root, &vid)
+                }
+                None => match sh.lock_inner().session.as_ref().map(|s| s.auth().clone()) {
+                    Some(AuthMethod::Usb { key_path, .. }) => key_path,
+                    _ => return Err("Insert your USB key, or use your recovery code, to check this copy.".into()),
+                },
+            };
+            duoverrou_core::vault::stage_verified_copy_usb(copy_path, &staged, &key, pw).map_err(msg)?;
+        }
+        // The copy unlocked: it is genuine. Swap it in.
+        sh.lock_now(Some(&app), "replaced_with_copy");
         let aside = sh.data_dir.join(format!("vault.replaced-{}.dvdb", duoverrou_core::vault::now()));
         std::fs::rename(&live, &aside).map_err(|e| e.to_string())?;
-        if let Err(e) = duoverrou_core::restore_backup(std::path::Path::new(&copy.file), &live) {
+        if let Err(e) = std::fs::rename(&staged, &live) {
             let _ = std::fs::rename(&aside, &live); // put the original back
-            return Err(msg(e));
+            return Err(e.to_string());
         }
         Ok(())
     })

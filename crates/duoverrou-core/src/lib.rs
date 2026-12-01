@@ -4,10 +4,15 @@
 //! `docs/USB_DEVICE_SPECIFICATION.md`, `docs/RECOVERY_DESIGN.md`.
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod calendar;
+pub mod domains;
+pub mod native;
 pub mod crypto;
 pub mod entry;
 pub mod error;
+pub mod finance;
 pub mod format;
+pub mod money;
 pub mod generator;
 pub mod keyfile;
 pub mod recovery;
