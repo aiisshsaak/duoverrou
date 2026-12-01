@@ -292,7 +292,7 @@ vault.dvdb (SQLite: meta.header JSON + records(id, nonce, ct)); <id>.dvkey on US
 - **R4:** authenticate backup generations when possible: verify the backup's header MAC with the live `K_mac` when the VEK has not rotated, and label unverified alarms.
 - **R5:** pin GitHub Actions to commit SHAs.
 - **R6:** add `cargo deny` (licences and sources) and a CycloneDX SBOM step to CI.
-- **R7:** remove the Run key on uninstall (NSIS hook).
+- **R7:** remove the Run key on uninstall (NSIS hook). *Done after the audit (D-028).*
 - **R8:** release the session mutex during Argon2 in `reveal_secret`, so a lock request is never delayed (limitation 19).
 
 ---
@@ -314,3 +314,153 @@ vault.dvdb (SQLite: meta.header JSON + records(id, nonce, ct)); <id>.dvkey on US
 - [ ] Process for shipping Syncthing security updates (release checklist step 4)
 - [ ] Decide on R2–R4 and R8
 - [ ] Legal/regulatory: ANSSI cryptology declaration, CRA vulnerability-handling process, security contact (`SECURITY.md`)
+
+---
+
+# Part 2 — Second audit pass (2026-12-01, later the same day)
+
+**Scope:**
+- code added since Part 1: several vaults (`vaults.rs`, start screen), installer hooks (`windows/installer-hooks.nsh`), sign-in start;
+- the attacker scenarios below.
+
+Part 1 findings were re-checked against the current code and remain fixed. Every issue below was reproduced by a failing test before being fixed.
+
+## New findings
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| DV-11 | **P1** | Two sessions on one vault (e.g. DuoVerrou started twice): a stale session's ordinary write after the other rotated the vault key made **existing entries undecryptable** | Fixed + test; app now single-instance |
+| DV-12 | P2 | Vault/backup files containing SQL **triggers or views** were accepted; a poisoned backup, once restored, would run attacker SQL on every write | Fixed + test |
+| DV-13 | P2 | Malicious USB layout: a `DUOVERROU` folder that is a **junction** redirected key files and backups elsewhere (confirmed); a planted **file link** at the temporary key name would be followed and overwrite a user file (unverified here: creating file links needs admin/Developer Mode) | Fixed + tests |
+| DV-14 | P3 | Header loaded fully before validation (a huge header on a USB stick is re-read automatically while the drive list refreshes) | Fixed (1 MiB cap) + test |
+
+### DV-11 — Lost update / undecryptable vault from a stale session (P1, confirmed, fixed)
+- **Files:** `crates/duoverrou-core/src/vault.rs` (`Session::commit`), `apps/desktop/src-tauri/src/main.rs`.
+- **Root cause:**
+  - each session writes the header from its in-memory copy;
+  - nothing checked that the on-disk header was still the one the session opened;
+  - Tauri did not prevent a second instance.
+- **Reproduction (before the fix):**
+  1. session A rotates the vault key;
+  2. stale session B adds an entry: `Ok(())`;
+  3. reopening the vault: the first entry fails with "an encrypted record failed integrity verification". **Data loss.**
+- **Correction:**
+  - `commit` uses an `IMMEDIATE` transaction, re-reads the header and refuses with `ConcurrentModification` if its generation or MAC changed;
+  - the app uses `tauri-plugin-single-instance` (a second launch focuses the existing window).
+- **Tests:**
+  - `audit2_tests::stale_session_cannot_overwrite_a_newer_vault`;
+  - `stale_session_ordinary_write_is_refused_and_can_retry_after_reopen`;
+  - manual: second launch of the app exits by itself, the first keeps running.
+
+### DV-12 — Booby-trapped SQLite schema (P2, confirmed, fixed)
+- **Root cause:** `LockedVault::open` only parsed the `meta.header` row. A file with an extra `TRIGGER` (or `records` replaced by a `VIEW`) opened normally.
+- **Preconditions:** the user restores or switches to a backup an attacker placed in a backup folder, on a paired device or on a USB stick.
+- **Impact:** attacker-chosen SQL runs inside the user's vault on every write. It can delete or duplicate ciphertext (availability, defeating secure deletion). It cannot decrypt.
+- **Correction:**
+  - the schema must be exactly the 2 tables + 2 automatic indexes;
+  - `PRAGMA trusted_schema = OFF` on every connection.
+- **Compatibility:** checked read-only against the real vault on this PC (exactly 2 tables + 2 automatic indexes; header 954 bytes), so it opens as before.
+- **Test:** `vault_files_with_triggers_or_views_are_refused`.
+
+### DV-13 — Links on a malicious USB stick (P2, partly confirmed, fixed)
+- **Root cause:** key files were created with `File::create` (follows links) at `<id>.dvkey.tmp`. Neither the `DUOVERROU` folder nor the files were checked for links/junctions.
+- **Confirmed:** a junction `DUOVERROU → elsewhere` made enrolment and backups write into `elsewhere`.
+- **Not reproduced on this PC:** the file-symlink case. The test skips itself when links can't be created, and the fix is in place regardless.
+- **Correction:**
+  - `keyfile::refuse_link` rejects symbolic links and any reparse point (junction) for the folder, the key file and the USB backup;
+  - the temporary file is deleted first (deleting a link removes the link itself) and created with `create_new`.
+  - User-chosen cloud folders are *not* restricted, because OneDrive folders can legitimately be redirected.
+- **Tests:** `key_directory_that_is_a_link_is_refused`, `key_write_never_follows_a_planted_link`.
+
+### DV-14 — Header size cap (P3, hardening)
+- The header length is checked (≤ 1 MiB) before it is read.
+- **Test:** `oversized_header_is_refused`.
+
+### Verified, no defect
+- **RFC 9180 known-answer tests now in our own suite:**
+  - A.2.1 (Base mode) through DuoVerrou's own `x25519_public` and `hpke_open` wrappers;
+  - A.2.2 (PSK mode) for the same suite at library level, plus a wrong-PSK rejection.
+  - Both pass. Closes Part 1 recommendation R1.
+- **Interrupted rotation:** a revocation that fails half-way (a damaged record) leaves generation, slots and all other entries exactly as before, and the "revoked" key still works. Test: `failed_rotation_leaves_the_vault_untouched`.
+- **Several-vaults code:**
+  - the UI can only select vault files DuoVerrou lists (path traversal and kept-aside copies rejected; unit test);
+  - creating or restoring never overwrites;
+  - a duplicate vault id is refused;
+  - selecting, creating and restoring are refused while a vault is unlocked.
+- **Installer hooks:**
+  - stop only `$INSTDIR\syncthing.exe` (full-path match);
+  - restart sync with `RunAsUser` (not elevated);
+  - a real uninstall removes the sign-in entry.
+
+## Attacker scenarios (requested list)
+
+| # | Attacker can… | Result | What is exposed / mitigation |
+|---|---|---|---|
+| 1 | Steal an enrolled USB key | **Fails** without the passphrase | Key file alone opens nothing; revoke it (vault key rotates) |
+| 2 | Copy the USB key | **Fails** without the passphrase; clone is undetectable | Copyable by design (limitation 1); revocation |
+| 3 | Get the encrypted vault | **Fails** | Ciphertext + public header (vault id, slot public keys, KDF params, generation) |
+| 4 | Modify headers before opening | **Detected** (MAC after KDF); KDF ceiling caps DoS; schema check (DV-12) | Unlock refuses |
+| 5 | Replace backup files | Cannot be opened if forged; absurd versions ignored (DV-02); triggers refused (DV-12) | A plausible forged version number can raise a false alarm (limitation 18) |
+| 6 | Supply a malicious USB stick | Links refused (DV-13); key file strictly parsed; header size capped (DV-14) | Simulated only; real-device test pending |
+| 7 | Old vault + old USB key | **Detected** if any current key/backup is present (pins); a revoked key can't unlock new data | Without any witness, rollback is undetected (limitation 5) |
+| 8 | Access the Windows account (malware) | **Succeeds** while the vault is in use | Out of scope for any password manager (limitation 6) |
+| 9 | Modify app-directory files | Program Files needs admin; Syncthing hash checked on every start (DV-05); settings.json is user-writable (limitation 10) | — |
+| 10 | Offline passphrase guessing | Possible only with key file **and** vault copy; Argon2id 512 MiB, ≥ 1 s per guess | Limitation 2; passphrase strength matters |
+| 11 | Manipulate sync files | As 5; GUI password and loopback-only API (DV-04); versioning keeps 10 copies | Deletions propagate (recoverable from versions) |
+| 12 | Interrupt key rotation | **Safe**: single transaction (tested) | — |
+| 13 | Concurrent vault operations | **Was data loss (DV-11)**, now refused + single instance | — |
+| 14 | Exploit the frontend/backend boundary | Authorization enforced in Rust (Part 1 table + DV-06); CSP strict; no fs/shell/http plugins | IPC buffers not zeroized (limitation 20) |
+
+## Windows exposure (reviewed)
+
+**Already in place:**
+- **Process privileges:** the app runs as the user. The installer is elevated but restarts sync via `RunAsUser`.
+- **Data folder:** `%APPDATA%` (user-only ACL by default).
+- **Program folder:** Program Files (admin to modify).
+- **WebView:** strict CSP, prototype freezing, no plugins beyond the folder picker, devtools absent in release.
+- **Clipboard:** used only for the non-secret Syncthing device ID.
+
+**Not implemented (documented, not claimed):**
+- `VirtualLock` on key pages;
+- excluding the process from Windows Error Reporting crash dumps;
+- DPAPI protection of `settings.json`.
+- Keys can reach the pagefile, the hibernation file or a crash dump (limitation 7).
+
+## Part 2 remediation summary
+
+**Files changed:**
+- `crates/duoverrou-core/src/{vault.rs, keyfile.rs, error.rs, tests/mod.rs}`;
+- new `tests/audit2_tests.rs`;
+- `apps/desktop/src-tauri/{Cargo.toml, src/main.rs}`;
+- docs.
+
+**Dependency added:** `tauri-plugin-single-instance` 2.5.5 (official Tauri plugin). It brings Linux-only D-Bus crates (`zbus*`, `zvariant*`) that `cargo audit` flags as *unmaintained*. They are not compiled on Windows.
+
+**Tests added:** 11 in `audit2_tests.rs`:
+- 2 concurrency, 1 interrupted rotation, 2 USB-link, 2 booby-trapped-file;
+- 2 RFC 9180 vectors;
+- the Part 1 regression tests continue to pass.
+
+**Tests executed:**
+
+| Suite | Result |
+|---|---|
+| `cargo test --workspace` | **73 passed, 0 failed** (63 core + 10 desktop; 3 network tests ignored) |
+| `cargo audit` | 0 vulnerabilities, 6 allowed warnings (all Linux-only) |
+| `npm audit --omit=dev` | 0 vulnerabilities |
+| `npm run build` | passes |
+| GitHub CI on the Part 1 push | success |
+| Single-instance, live | second launch exits, first keeps running |
+| `key_write_never_follows_a_planted_link` | ran but **skipped its check** (no link privilege on this account) |
+
+## Status by category
+
+| Category | Items |
+|---|---|
+| **Verified (tests or live check)** | Crypto suite vs RFC 9180 vectors; AEAD binding (cross-vault, swap, truncation); header/MAC tampering; KDF ceiling; slot pruning (DV-01); generation cap (DV-02); concurrency refusal (DV-11); atomic rotation; schema check (DV-12); junction refusal (DV-13); Syncthing GUI password, hash check, sign-in path (DV-04/05); single instance |
+| **Improved, not fully verified** | File-symlink trap (DV-13, could not create links here); installer stop/restart of Syncthing (built, not yet run on an upgrade); start screen with several vaults (not yet seen in the GUI); disk-full and power-loss behaviour (DV-08) |
+| **Not yet implemented** | FIDO2 hardware keys; 2-of-3 recovery shares; browser extension and autofill; passkeys; import; signed updates; code signing; memory locking; crash-dump exclusion |
+| **Requires external security review** | Whole crypto core and key management; Syncthing integration; installer |
+| **Requires real hardware testing** | USB removal during operations; sleep/resume; real removable drives (FAT32/exFAT/NTFS); malicious-stick behaviour on real media; multi-user Windows (DV-04) |
+
+**Production readiness: still not ready**, for the same blockers as Part 1 §6, minus R1 (now done) and R7 (done).

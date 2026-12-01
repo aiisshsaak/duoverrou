@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errText, fmtAgo, fmtDate, type Classification, type EntryDetail, type EntryForm, type EntrySummary, type GeneratorOptions } from "../api";
+import { api, errText, fmtAgo, fmtDate, type Classification, type EntryDetail, type EntryForm, type EntrySummary, type GeneratorOptions, type SubscriptionView } from "../api";
 import { avatarColor, Field, Icon, Modal, PassphraseDialog, StrengthMeter, useToast } from "../components/ui";
 
-type Filter = "all" | "leaked" | "weak" | "reused" | "critical";
+type Filter = "all" | "favourites" | "leaked" | "weak" | "reused" | "duplicates" | "critical";
+
+/** Same site and same login identity: probably saved twice. Several
+ *  different accounts on one site are normal and not flagged. */
+function duplicateIds(entries: EntrySummary[]): Set<string> {
+  const seen = new Map<string, string[]>();
+  for (const e of entries) {
+    const who = (e.username || e.email).trim().toLowerCase();
+    if (!e.domain || !who) continue;
+    const k = `${e.domain.toLowerCase()}|${who}`;
+    seen.set(k, [...(seen.get(k) ?? []), e.id]);
+  }
+  return new Set([...seen.values()].filter((v) => v.length > 1).flat());
+}
 
 export function VaultScreen() {
   const [entries, setEntries] = useState<EntrySummary[]>([]);
@@ -23,10 +36,13 @@ export function VaultScreen() {
   useEffect(() => { load().catch(() => {}); const u = api.onBreachesChecked(() => { load().catch(() => {}); }); return () => { u.then((f) => f()); }; }, [load]);
 
   const cats = useMemo(() => ["All", ...Array.from(new Set(entries.map((e) => e.category).filter(Boolean))).sort()], [entries]);
+  const dups = useMemo(() => duplicateIds(entries), [entries]);
   const shown = entries.filter((e) => {
     const s = q.toLowerCase();
-    if (s && ![e.title, e.domain, e.username, e.email].some((x) => x.toLowerCase().includes(s))) return false;
+    if (s && ![e.title, e.domain, e.username, e.email, e.display_name, ...e.tags].some((x) => x.toLowerCase().includes(s))) return false;
     if (cat !== "All" && e.category !== cat) return false;
+    if (filter === "favourites") return e.favourite;
+    if (filter === "duplicates") return dups.has(e.id);
     if (filter === "leaked") return e.id in leaked;
     if (filter === "weak") return e.weak;
     if (filter === "reused") return e.reused;
@@ -51,9 +67,11 @@ export function VaultScreen() {
               <input className="input" style={{ paddingLeft: 34 }} placeholder="Search accounts, domains, emails" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
             <div className="chips" style={{ marginBottom: 8 }}>
-              {(["all", "leaked", "weak", "reused", "critical"] as Filter[]).filter((f) => f !== "leaked" || Object.keys(leaked).length > 0).map((f) => (
+              {(["all", "favourites", "leaked", "weak", "reused", "duplicates", "critical"] as Filter[])
+                .filter((f) => (f !== "leaked" || Object.keys(leaked).length > 0) && (f !== "duplicates" || dups.size > 0) && (f !== "favourites" || entries.some((e) => e.favourite)))
+                .map((f) => (
                 <button key={f} className={`chip ${filter === f ? "on" : ""}`} onClick={() => setFilter(f)}>
-                  {f === "all" ? "All" : f === "leaked" ? `Leaked (${Object.keys(leaked).length})` : f === "weak" ? `Weak (${entries.filter((e) => e.weak).length})` : f === "reused" ? `Reused (${entries.filter((e) => e.reused).length})` : "Critical"}
+                  {f === "all" ? "All" : f === "favourites" ? "★ Favourites" : f === "duplicates" ? `Duplicates (${dups.size})` : f === "leaked" ? `Leaked (${Object.keys(leaked).length})` : f === "weak" ? `Weak (${entries.filter((e) => e.weak).length})` : f === "reused" ? `Reused (${entries.filter((e) => e.reused).length})` : "Critical"}
                 </button>
               ))}
             </div>
@@ -65,9 +83,10 @@ export function VaultScreen() {
                 <div key={e.id} className={`entry-item ${sel === e.id ? "active" : ""}`} onClick={() => setSel(e.id)}>
                   <div className="avatar" style={{ color: avatarColor(e.title) }}>{e.title.charAt(0).toUpperCase()}</div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="entry-title">{e.title}</div>
+                    <div className="entry-title">{e.favourite && <span className="fav"><Icon name="star" size={12} /> </span>}{e.title}{e.display_name && <span className="muted"> · {e.display_name}</span>}</div>
                     <div className="entry-sub">{e.username || e.email || e.domain}</div>
                   </div>
+                  {dups.has(e.id) && <span className="tag proto" title="Same site and same username/email as another entry">Duplicate?</span>}
                   {e.id in leaked && <span className="tag bad">Leaked</span>}
                   {e.weak && <span className="tag bad">Weak</span>}
                   {e.reused && <span className="tag bad">Reused</span>}
@@ -76,7 +95,7 @@ export function VaultScreen() {
               {shown.length === 0 && <p className="muted small" style={{ padding: 10 }}>No matching accounts.</p>}
             </div>
           </div>
-          {sel ? <Detail key={sel} id={sel} leakedCount={leaked[sel]} summary={entries.find((e) => e.id === sel)} onEdit={setEditing} onDeleted={() => { setSel(null); load(); }} /> : <div />}
+          {sel ? <Detail key={sel} id={sel} leakedCount={leaked[sel]} summary={entries.find((e) => e.id === sel)} onEdit={setEditing} onDeleted={() => { setSel(null); load(); }} onChanged={() => { load().catch(() => {}); }} /> : <div />}
         </div>
       )}
       {editing && <EntryEditor initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(id) => { setEditing(null); setSel(id); load(); }} />}
@@ -121,8 +140,9 @@ function useReveal() {
   return { values, left, show, hide };
 }
 
-function Detail({ id, summary, leakedCount, onEdit, onDeleted }: { id: string; summary?: EntrySummary; leakedCount?: number; onEdit: (d: EntryDetail) => void; onDeleted: () => void }) {
+function Detail({ id, summary, leakedCount, onEdit, onDeleted, onChanged }: { id: string; summary?: EntrySummary; leakedCount?: number; onEdit: (d: EntryDetail) => void; onDeleted: () => void; onChanged: () => void }) {
   const [d, setD] = useState<EntryDetail | null>(null);
+  const [subName, setSubName] = useState("");
   const [reauthFor, setReauthFor] = useState<null | "password" | "recovery_codes" | "totp" | "history">(null);
   const [confirmDel, setConfirmDel] = useState(false);
   const [revealSecs, setRevealSecs] = useState(15);
@@ -130,6 +150,18 @@ function Detail({ id, summary, leakedCount, onEdit, onDeleted }: { id: string; s
   const toast = useToast();
 
   useEffect(() => { api.entry(id).then(setD).catch((e) => toast(errText(e), "bad")); api.getSettings().then((s) => setRevealSecs(s.reveal_seconds)); }, [id, toast]);
+  useEffect(() => {
+    if (!d?.subscription_id) { setSubName(""); return; }
+    api.subscriptions().then((l) => setSubName(l.find((x) => x.id === d.subscription_id)?.name ?? "")).catch(() => {});
+  }, [d?.subscription_id]);
+  const toggleFavourite = async () => {
+    if (!d) return;
+    try {
+      await api.updateEntry(d.id, { ...formOf(d), favourite: !d.favourite });
+      setD({ ...d, favourite: !d.favourite });
+      onChanged();
+    } catch (e) { toast(errText(e), "bad"); }
+  };
 
   const doReveal = async (field: "password" | "recovery_codes" | "totp" | "history", passphrase?: string) => {
     try {
@@ -150,9 +182,10 @@ function Detail({ id, summary, leakedCount, onEdit, onDeleted }: { id: string; s
       <div className="row" style={{ marginBottom: 18 }}>
         <div className="avatar" style={{ width: 48, height: 48, fontSize: 20, color: avatarColor(d.title) }}>{d.title.charAt(0).toUpperCase()}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 18, fontWeight: 650 }}>{d.title}</div>
+          <div style={{ fontSize: 18, fontWeight: 650 }}>{d.title}{d.display_name && <span className="muted" style={{ fontWeight: 400 }}> · {d.display_name}</span>}</div>
           <div className="muted small">{d.category || "Uncategorised"} · {d.classification} · updated {fmtAgo(d.modified_at)}</div>
         </div>
+        <button className={`btn sm ${d.favourite ? "fav" : ""}`} onClick={toggleFavourite} title={d.favourite ? "Remove from favourites" : "Add to favourites"}><Icon name="star" size={15} /></button>
         <button className="btn sm" onClick={() => onEdit(d)}><Icon name="edit" size={15} />Edit</button>
         <button className="btn sm danger" onClick={() => setConfirmDel(true)}><Icon name="trash" size={15} /></button>
       </div>
@@ -168,6 +201,8 @@ function Detail({ id, summary, leakedCount, onEdit, onDeleted }: { id: string; s
       )}
       <div className="kv">
         <div className="k">Website</div><div className="v row"><Icon name="globe" size={15} className="muted" />{d.domain || <span className="muted">—</span>}</div>
+        {d.url && <><div className="k">Sign-in address</div><div className="v selectable">{d.url}</div></>}
+        {d.related_domains.length > 0 && <><div className="k">Also used on</div><div className="v">{d.related_domains.join(", ")}</div></>}
         <div className="k">Username</div><div className="v selectable">{d.username || <span className="muted">—</span>}</div>
         <div className="k">Email</div><div className="v selectable">{d.email || <span className="muted">—</span>}</div>
         <div className="k">Password</div>
@@ -184,11 +219,13 @@ function Detail({ id, summary, leakedCount, onEdit, onDeleted }: { id: string; s
         <div className="v">{shown.recovery_codes ? <div className="mono selectable">{shown.recovery_codes.join("  ·  ")}</div> : d.recovery_codes_count ? <div className="row"><span>{d.recovery_codes_count} stored</span><button className="btn sm ghost" onClick={() => tryReveal("recovery_codes")}>Reveal</button></div> : <span className="muted">None</span>}</div>
         <div className="k">Password history</div>
         <div className="v">{shown.history ? <div className="mono small selectable">{shown.history.map((h, i) => <div key={i}>{h} <span className="muted">(replaced {fmtDate(d.history[i])})</span></div>)}</div> : d.history.length ? <div className="row"><span>{d.history.length} previous</span><button className="btn sm ghost" onClick={() => tryReveal("history")}>Reveal</button></div> : <span className="muted">None</span>}</div>
+        {d.subscription_id && <><div className="k">Subscription</div><div className="v">{subName || <span className="muted">linked</span>}</div></>}
+        {d.tags.length > 0 && <><div className="k">Tags</div><div className="v tag-list">{d.tags.map((t) => <span key={t} className="tag neutral">{t}</span>)}</div></>}
         <div className="k">Notes</div><div className="v selectable" style={{ whiteSpace: "pre-wrap" }}>{d.notes || <span className="muted">—</span>}</div>
         <div className="k">Dates</div><div className="v small muted">Created {fmtDate(d.created_at)} · password changed {fmtDate(d.password_changed_at)}{d.expires_after_days ? ` · renew every ${d.expires_after_days} days` : ""}</div>
       </div>
       <div className="divider" />
-      <div className="banner info"><Icon name="info" /><div className="b-text">DuoVerrou never copies passwords to the clipboard. Revealed values hide after {revealSecs} s or when this window loses focus. Secure browser autofill arrives with the extension (Phase 3). Watch out when screen sharing.</div></div>
+      <div className="banner info"><Icon name="info" /><div className="b-text">DuoVerrou never copies passwords to the clipboard. Revealed values hide after {revealSecs} s or when this window loses focus. Secure browser autofill arrives with the browser extension. Watch out when screen sharing.</div></div>
 
       {reauthFor && <PassphraseDialog title="Confirm it's you" sub="Your re-authentication window expired. Enter your master passphrase to reveal this secret." confirmLabel="Reveal" onClose={() => setReauthFor(null)} onSubmit={(p) => doReveal(reauthFor, p)} />}
       {confirmDel && (
@@ -205,13 +242,26 @@ function Detail({ id, summary, leakedCount, onEdit, onDeleted }: { id: string; s
 
 const CLASSES: Classification[] = ["critical", "high", "normal", "low"];
 
+/** An edit form that keeps every secret as stored (null = unchanged). */
+function formOf(d: EntryDetail): EntryForm {
+  return {
+    title: d.title, domain: d.domain, username: d.username, email: d.email, notes: d.notes, category: d.category, classification: d.classification,
+    expires_after_days: d.expires_after_days, password: null, recovery_codes: null, totp_info: null,
+    url: d.url, display_name: d.display_name, tags: d.tags, favourite: d.favourite, subscription_id: d.subscription_id ?? "",
+  };
+}
+
 function EntryEditor({ initial, onClose, onSaved }: { initial: EntryDetail | null; onClose: () => void; onSaved: (id: string) => void }) {
   const isNew = !initial;
   const [f, setF] = useState<EntryForm>({
     title: initial?.title ?? "", domain: initial?.domain ?? "", username: initial?.username ?? "", email: initial?.email ?? "",
     notes: initial?.notes ?? "", category: initial?.category ?? "", classification: initial?.classification ?? "normal",
     expires_after_days: initial?.expires_after_days ?? null, password: isNew ? "" : null, recovery_codes: isNew ? [] : null, totp_info: isNew ? "" : null,
+    url: initial?.url ?? "", display_name: initial?.display_name ?? "", tags: initial?.tags ?? [], favourite: initial?.favourite ?? false, subscription_id: initial?.subscription_id ?? "",
   });
+  const [tagsText, setTagsText] = useState((initial?.tags ?? []).join(", "));
+  const [subs, setSubs] = useState<SubscriptionView[]>([]);
+  useEffect(() => { api.subscriptions().then(setSubs).catch(() => {}); }, []);
   const [changePw, setChangePw] = useState(isNew);
   const [showPw, setShowPw] = useState(false);
   const [bits, setBits] = useState(0);
@@ -238,7 +288,12 @@ function EntryEditor({ initial, onClose, onSaved }: { initial: EntryDetail | nul
 
   const save = async () => {
     setErr("");
-    const form: EntryForm = { ...f, password: changePw ? f.password ?? "" : null, recovery_codes: codesText.trim() ? codesText.split(/\r?\n/) : isNew ? [] : null };
+    const form: EntryForm = {
+      ...f, password: changePw ? f.password ?? "" : null, recovery_codes: codesText.trim() ? codesText.split(/\r?\n/) : isNew ? [] : null,
+      tags: tagsText.split(",").map((t) => t.trim()).filter(Boolean),
+      // On edit an empty box keeps the stored two-factor info (as the hint says).
+      totp_info: isNew || f.totp_info?.trim() ? f.totp_info : null,
+    };
     try {
       if (isNew) { const id = await api.addEntry(form); toast("Account saved.", "ok"); onSaved(id); }
       else { await api.updateEntry(initial!.id, form); toast("Account updated.", "ok"); onSaved(initial!.id); }
@@ -255,6 +310,8 @@ function EntryEditor({ initial, onClose, onSaved }: { initial: EntryDetail | nul
         <Field label="Exact website domain" hint="Autofill will only ever match this exact domain."><input className="input" value={f.domain} onChange={(e) => set("domain", e.target.value)} placeholder="accounts.example.com" /></Field>
         <Field label="Username"><input className="input" value={f.username} onChange={(e) => set("username", e.target.value)} /></Field>
         <Field label="Registration email"><input className="input" value={f.email} onChange={(e) => set("email", e.target.value)} /></Field>
+        <Field label="Account label (optional)" hint="Tells several accounts on one site apart, e.g. Work."><input className="input" value={f.display_name ?? ""} onChange={(e) => set("display_name", e.target.value)} /></Field>
+        <Field label="Sign-in address (optional)"><input className="input" value={f.url ?? ""} onChange={(e) => set("url", e.target.value)} placeholder="https://accounts.example.com/login" /></Field>
       </div>
       <div className="divider" />
       {!changePw ? (
@@ -290,6 +347,15 @@ function EntryEditor({ initial, onClose, onSaved }: { initial: EntryDetail | nul
       <div className="grid g2" style={{ marginTop: 14 }}>
         <Field label="Two-factor information" hint={isNew ? undefined : "Leave empty to keep the stored value."}><input className="input" value={f.totp_info ?? ""} onChange={(e) => set("totp_info", e.target.value)} placeholder="e.g. Authenticator app on phone" /></Field>
         <Field label="Recovery codes (one per line)" hint={isNew ? undefined : "Leave empty to keep stored codes."}><textarea className="textarea mono" rows={3} value={codesText} onChange={(e) => setCodesText(e.target.value)} /></Field>
+      </div>
+      <div className="grid g3" style={{ marginTop: 14 }}>
+        <Field label="Tags (comma separated)"><input className="input" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="family, shared" /></Field>
+        <Field label="Subscription this account pays for">
+          <select className="select" value={f.subscription_id ?? ""} onChange={(e) => set("subscription_id", e.target.value)}>
+            <option value="">—</option>{subs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Favourite"><label className="check"><input type="checkbox" checked={!!f.favourite} onChange={(e) => set("favourite", e.target.checked)} />Show in favourites</label></Field>
       </div>
       <div style={{ marginTop: 14 }}><Field label="Notes"><textarea className="textarea" value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field></div>
       {err && <p className="error">{err}</p>}

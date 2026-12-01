@@ -28,6 +28,11 @@ const paths: Record<string, ReactNode> = {
   globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z" /></>,
   wand: <><path d="m4 20 11-11M14 4v3M18.5 5.5l-2 2M20 10h-3M12 6h3" /></>,
   power: <><path d="M12 3v9" /><path d="M6.4 7a8 8 0 1 0 11.2 0" /></>,
+  card: <><rect x="2.5" y="5" width="19" height="14" rx="2" /><path d="M2.5 10h19M6 15h4" /></>,
+  repeat: <><path d="M17 2l4 4-4 4" /><path d="M3 11V9a3 3 0 0 1 3-3h15" /><path d="M7 22l-4-4 4-4" /><path d="M21 13v2a3 3 0 0 1-3 3H3" /></>,
+  receipt: <><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
+  star: <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" />,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>,
 };
 
 export function Icon({ name, size = 18, className }: { name: keyof typeof paths | string; size?: number; className?: string }) {
@@ -67,12 +72,20 @@ export function ProtoBanner({ children }: { children: ReactNode }) {
 }
 
 // ------------------------------------------------------------------ modal
+/** Open dialogs, innermost last: Escape closes only the top one. */
+const modalStack: object[] = [];
+
 export function Modal({ title, sub, children, onClose, wide, foot }: { title: string; sub?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; foot?: ReactNode }) {
+  const [me] = useState(() => ({}));
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    modalStack.push(me);
+    return () => { const i = modalStack.indexOf(me); if (i >= 0) modalStack.splice(i, 1); };
+  }, [me]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && modalStack[modalStack.length - 1] === me) onClose(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [onClose, me]);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal>

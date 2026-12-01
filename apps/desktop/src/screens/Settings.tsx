@@ -79,7 +79,7 @@ export function SettingsScreen() {
         <div className="card">
           <h3>Feature status</h3>
           <table className="t small"><tbody>
-            {FEATURES.map(([f, m, ph]) => <tr key={f}><td>{f}</td><td className="muted">{ph}</td><td style={{ textAlign: "right" }}>{m === "planned" ? <span className="tag neutral">Planned</span> : <MaturityTag m={m} />}</td></tr>)}
+            {FEATURES.map(([f, m, ph]) => <tr key={f}><td>{f}</td><td className="muted" style={{ whiteSpace: "nowrap" }}>{ph}</td><td style={{ textAlign: "right" }}>{m === "planned" ? <span className="tag neutral">Planned</span> : <MaturityTag m={m} />}</td></tr>)}
           </tbody></table>
         </div>
       </div>

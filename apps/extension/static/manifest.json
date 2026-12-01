@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "DuoVerrou",
+  "version": "0.1.0",
+  "description": "Fill and save passwords with your DuoVerrou desktop vault. The vault never leaves your PC.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxWl2yPb3fx9rYdwIT9HSYHBm5x62oJwqz/4CuoiEPUXxsql4rX+5L6Mogz+gJsmOVNXRfA8gX7dg3jSOqLSrLpnGaTX1cQBIVTAawhvvYZWD0LaFoQ48jjvuexpuNTzHVEs90gQoF8oREAiOAz4Z4obO6+EpsSNVtp8GP2TP1epBTvvkkwTHq99gXzAk1odfC2+bCErHdclQDP3M5YYViHwGuCtwRbRsAJCHtGPFOCFYNr/+Zk0QFt57ffzHjD33LAUhJ2AaI3I1ghdMhDmxbetaA5uiXMCj/UHNiVxrWpJpLRBHHPCLk4rDnZ+m0gQ7IfYeOs/MMrqXvfEBDli87QIDAQAB",
+  "minimum_chrome_version": "133",
+  "permissions": ["nativeMessaging", "activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "DuoVerrou" },
+  "options_page": "options.html",
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }
+}

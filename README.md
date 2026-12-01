@@ -18,12 +18,13 @@ Email identities and passkeys exist as clearly marked prototype screens.
 
 | Area | Status |
 |---|---|
-| Crypto core, USB keys, revocation, recovery, backups | ✅ Live — 63 automated tests (54 core security + 9 desktop), incl. anti-rollback and property tests, plus 3 network tests run on demand. Audited 2026-12-01: see [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) |
+| Crypto core, USB keys, revocation, recovery, backups | ✅ Live — 73 automated tests (63 core security + 10 desktop), incl. anti-rollback and property tests, plus 3 network tests run on demand. Audited 2026-12-01: see [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) |
 | Desktop GUI (Tauri + React): onboarding, unlock, dashboard, vault, USB devices, security center, backups, settings | ✅ Live (dev build; real-hardware test pending) |
 | Auto-lock: USB removal, inactivity, Windows lock, sleep, exit, manual | ✅ Live |
 | Email identities | 🟨 Partial (address overview live; OAuth/aliases prototype) |
 | Leaked-password check (Have I Been Pwned, opt-in, k-anonymity) | ✅ Live |
 | Device-to-device backup sync (bundled Syncthing, opt-in) | ✅ Live (tested between two instances on one PC) |
+| Several vaults on one PC (e.g. Personal, Work), chosen at start | ✅ Live (not yet tried in the GUI) |
 | Passkeys | 🟧 Coming soon |
 | Browser extension, import/export, full vault sync | ⏳ Planned ([roadmap](docs/DEVELOPMENT_ROADMAP.md)) |
 

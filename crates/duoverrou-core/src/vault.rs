@@ -53,6 +53,10 @@ fn open_conn(path: &Path, create: bool, read_only: bool) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_WRITE
     } | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)?;
+    // Vault and backup files can come from untrusted places (USB sticks,
+    // shared folders): never let their schema run functions (RFC: SQLite
+    // "defense against the dark arts").
+    conn.execute_batch("PRAGMA trusted_schema = OFF;")?;
     if !read_only {
         conn.execute_batch(
             "PRAGMA secure_delete = ON; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;",
@@ -61,15 +65,62 @@ fn open_conn(path: &Path, create: bool, read_only: bool) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Exact table definitions. `check_schema` compares stored definitions with
+/// these, so a file whose tables carry extra constraints, generated columns
+/// or defaults is refused.
+const SCHEMA_META: &str = "CREATE TABLE meta (k TEXT PRIMARY KEY, v BLOB NOT NULL)";
+const SCHEMA_RECORDS: &str = "CREATE TABLE records (id BLOB PRIMARY KEY, nonce BLOB NOT NULL, ct BLOB NOT NULL)";
+/// Largest encrypted record accepted (entries are a few KiB; generous cap).
+pub const MAX_RECORD_BYTES: i64 = 16 * 1024 * 1024;
+
 fn init_schema(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE meta (k TEXT PRIMARY KEY, v BLOB NOT NULL);
-         CREATE TABLE records (id BLOB PRIMARY KEY, nonce BLOB NOT NULL, ct BLOB NOT NULL);",
-    )?;
+    conn.execute_batch(&format!("{SCHEMA_META}; {SCHEMA_RECORDS};"))?;
+    Ok(())
+}
+
+/// Largest header accepted (a real one is ~1-10 KiB even with 16 slots).
+const MAX_HEADER_BYTES: i64 = 1024 * 1024;
+
+/// A DuoVerrou file contains exactly two plain tables. Anything else
+/// (triggers, views, extra tables) could run attacker-chosen SQL whenever the
+/// vault is written, so such a file is refused before it is used.
+fn check_schema(conn: &Connection) -> Result<()> {
+    let mut st = conn.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").map_err(|_| VaultError::UnsupportedFormat)?;
+    let found: Vec<(String, String, Option<String>)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|_| VaultError::UnsupportedFormat)?
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|_| VaultError::UnsupportedFormat)?;
+    // Same tables, same definitions (whitespace-insensitive), automatic
+    // indexes only. Names alone are not enough: a table can carry CHECK
+    // constraints or generated columns that block or slow every write.
+    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let expected: [(&str, &str, Option<&str>); 4] = [
+        ("table", "meta", Some(SCHEMA_META)),
+        ("index", "sqlite_autoindex_meta_1", None),
+        ("index", "sqlite_autoindex_records_1", None),
+        ("table", "records", Some(SCHEMA_RECORDS)),
+    ];
+    let ok = found.len() == expected.len()
+        && expected.iter().all(|(t, n, sql)| {
+            found.iter().any(|(ft, fname, fsql)| ft == t && fname == n && fsql.as_deref().map(norm) == sql.map(norm))
+        });
+    if !ok {
+        return Err(VaultError::UnsupportedFormat);
+    }
     Ok(())
 }
 
 fn read_header(conn: &Connection) -> Result<VaultHeader> {
+    check_schema(conn)?;
+    let len: i64 = conn
+        .query_row("SELECT length(v) FROM meta WHERE k = 'header'", [], |r| r.get(0))
+        .optional()
+        .map_err(|_| VaultError::UnsupportedFormat)?
+        .ok_or(VaultError::UnsupportedFormat)?;
+    if !(1..=MAX_HEADER_BYTES).contains(&len) {
+        return Err(VaultError::UnsupportedFormat);
+    }
     let raw: Vec<u8> = conn
         .query_row("SELECT v FROM meta WHERE k = 'header'", [], |r| r.get(0))
         .optional()
@@ -89,6 +140,9 @@ fn write_header(conn: &Connection, h: &VaultHeader) -> Result<()> {
 }
 
 fn put_record(conn: &Connection, vault_id: &Id, k_rec: &SecretKey, id: &Id, pt: &[u8]) -> Result<()> {
+    if pt.len() as i64 > MAX_RECORD_BYTES - 64 {
+        return Err(VaultError::PolicyViolation("this item is too large to store"));
+    }
     let sealed = crypto::aead_seal(k_rec, pt, &record_aad(vault_id, id))?;
     conn.execute(
         "INSERT INTO records (id, nonce, ct) VALUES (?1, ?2, ?3)
@@ -113,7 +167,22 @@ pub(crate) fn get_record(conn: &Connection, vault_id: &Id, k_rec: &SecretKey, id
 /// write uses a fresh random nonce and the AEAD binds the nonce to its
 /// ciphertext, so removing, adding, or swapping in an older version of any
 /// record changes this value.
+/// Refuse records whose sizes no DuoVerrou build writes, before any of them
+/// is loaded into memory (a malicious backup could hold a huge "nonce").
+fn check_record_sizes(conn: &Connection) -> Result<()> {
+    let bad: i64 = conn.query_row(
+        "SELECT count(*) FROM records WHERE length(id) != 16 OR length(nonce) != 24 OR length(ct) < 16 OR length(ct) > ?1",
+        params![MAX_RECORD_BYTES],
+        |r| r.get(0),
+    )?;
+    if bad > 0 {
+        return Err(VaultError::RecordTampered);
+    }
+    Ok(())
+}
+
 fn records_digest(conn: &Connection) -> Result<String> {
+    check_record_sizes(conn)?;
     let mut stmt = conn.prepare("SELECT id, nonce FROM records WHERE id != ?1 ORDER BY id")?;
     let mut buf = CONTENTS_LABEL.to_vec();
     let rows = stmt.query_map(params![SYSTEM_RECORD_ID.as_slice()], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
@@ -125,6 +194,35 @@ fn records_digest(conn: &Connection) -> Result<String> {
         buf.extend_from_slice(&nonce);
     }
     Ok(hex::encode(crypto::sha256(&buf)))
+}
+
+/// Kind tag of a decrypted record. Records written before kinds existed
+/// carry no tag and are logins.
+pub const KIND_LOGIN: &str = "login";
+
+fn record_kind(raw: &[u8]) -> Result<String> {
+    #[derive(Deserialize)]
+    struct Peek {
+        #[serde(default)]
+        kind: Option<String>,
+    }
+    let p: Peek = serde_json::from_slice(raw)?;
+    Ok(p.kind.unwrap_or_else(|| KIND_LOGIN.to_string()))
+}
+
+/// A non-login record as stored: `{"kind": "...", ...item fields}`.
+#[derive(Serialize)]
+struct Tagged<'a, T: Serialize> {
+    kind: &'a str,
+    #[serde(flatten)]
+    item: &'a T,
+}
+
+/// Mark the header as format v2 (see `format::FORMAT_VERSION_V2`).
+fn require_version_2(h: &mut VaultHeader) {
+    if h.version < FORMAT_VERSION_V2 {
+        h.version = FORMAT_VERSION_V2;
+    }
 }
 
 fn record_ids(conn: &Connection) -> Result<Vec<Id>> {
@@ -459,6 +557,30 @@ pub fn restore_backup(backup: &Path, dest: &Path) -> Result<LockedVault> {
     LockedVault::open(dest)
 }
 
+/// Copy a backup to `staged` and prove it genuine by unlocking it with the
+/// user's USB key and passphrase (header MAC, record integrity, rollback pin).
+/// A backup's version number is public and can be forged; only a successful
+/// unlock shows the copy is really this user's newer vault. On any failure
+/// the staged file is removed and nothing else is touched.
+pub fn stage_verified_copy_usb(copy: &Path, staged: &Path, key_path: &Path, passphrase: &str) -> Result<()> {
+    stage_verified(copy, staged, |lv| lv.unlock_with_usb(key_path, passphrase))
+}
+
+/// Same, proving the copy with the paper recovery code.
+pub fn stage_verified_copy_recovery(copy: &Path, staged: &Path, code: &str) -> Result<()> {
+    stage_verified(copy, staged, |lv| lv.unlock_with_recovery_code(code))
+}
+
+fn stage_verified(copy: &Path, staged: &Path, unlock: impl FnOnce(&LockedVault) -> Result<Session>) -> Result<()> {
+    let _ = std::fs::remove_file(staged);
+    restore_backup(copy, staged)?;
+    let r = LockedVault::open(staged).and_then(|lv| unlock(&lv).map(drop));
+    if r.is_err() {
+        let _ = std::fs::remove_file(staged);
+    }
+    r
+}
+
 // ------------------------------------------------------------------ creation
 
 pub struct CreateOptions<'a> {
@@ -563,6 +685,7 @@ impl Session {
         if disk.generation != header.generation || disk.mac != header.mac {
             return Err(VaultError::HeaderTampered);
         }
+        check_record_sizes(&conn)?;
         let raw = get_record(&conn, &header.vault_id, &keys.k_rec, &SYSTEM_RECORD_ID)?;
         let system: SystemRecord = serde_json::from_slice(&raw)?;
 
@@ -663,8 +786,18 @@ impl Session {
     where
         F: FnOnce(&Connection, &Keys, &Keys) -> Result<()>,
     {
-        let tx = self.conn.transaction()?;
+        // IMMEDIATE: take the write lock before reading, so the check below
+        // and the write are one atomic step even across processes.
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         {
+            // Another session (a second DuoVerrou window, another program)
+            // may have changed the vault since this one was unlocked, e.g.
+            // rotated the vault key. Writing from stale state would put old
+            // key slots back over newer records and make them unreadable.
+            let disk = read_header(&tx)?;
+            if disk.generation != self.header.generation || disk.mac != self.header.mac {
+                return Err(VaultError::ConcurrentModification);
+            }
             let keys = new_keys.as_ref().unwrap_or(&self.keys);
             change(&tx, &self.keys, keys)?;
             prune_revoked_slots(&mut header);
@@ -732,7 +865,8 @@ impl Session {
                 AuthMethod::Usb { .. } => "usb".into(),
                 AuthMethod::RecoveryCode { .. } => "recovery_code".into(),
             },
-            entry_count: record_ids(&self.conn)?.len().saturating_sub(1),
+            // Logins only (subscriptions etc. are separate record kinds).
+            entry_count: self.all_entries()?.len(),
         })
     }
 
@@ -945,7 +1079,10 @@ impl Session {
     /// Write a consistent encrypted copy of the vault to `usb_root`.
     pub fn write_backup(&self, usb_root: &Path) -> Result<PathBuf> {
         let dest = KeyFile::backup_path_for(usb_root, &self.header.vault_id);
+        crate::keyfile::refuse_link(dest.parent().unwrap())?;
         std::fs::create_dir_all(dest.parent().unwrap())?;
+        crate::keyfile::refuse_link(dest.parent().unwrap())?;
+        crate::keyfile::refuse_link(&dest)?;
         self.write_backup_file(&dest)
     }
 
@@ -996,13 +1133,135 @@ impl Session {
 
     fn load_entry(&self, id: &Id) -> Result<Entry> {
         let raw = get_record(&self.conn, &self.header.vault_id, &self.keys.k_rec, id)?;
+        if record_kind(&raw)? != KIND_LOGIN {
+            return Err(VaultError::NotFound);
+        }
         Ok(serde_json::from_slice(&raw)?)
     }
 
     fn store_entry(&mut self, id: &Id, e: &Entry) -> Result<()> {
         let pt = Zeroizing::new(serde_json::to_vec(e)?);
         let vid = self.header.vault_id;
-        self.commit(self.header.clone(), self.system.clone(), None, |tx, _, k| put_record(tx, &vid, &k.k_rec, id, &pt))
+        let mut header = self.header.clone();
+        if e.data.uses_v2_fields() {
+            require_version_2(&mut header);
+        }
+        self.commit(header, self.system.clone(), None, |tx, _, k| put_record(tx, &vid, &k.k_rec, id, &pt))
+    }
+
+    // ---------------------------------------------------- other record kinds (finance.rs)
+
+    fn new_record_id() -> Id {
+        loop {
+            let id: Id = crypto::random_array();
+            if id != SYSTEM_RECORD_ID {
+                return id;
+            }
+        }
+    }
+
+    /// Decrypt record `id` and check it is of `kind`.
+    fn load_kind(&self, kind: &str, id: &Id) -> Result<Zeroizing<Vec<u8>>> {
+        // (kind may be KIND_LOGIN: untagged records are logins.)
+        let raw = get_record(&self.conn, &self.header.vault_id, &self.keys.k_rec, id)?;
+        if record_kind(&raw)? != kind {
+            return Err(VaultError::NotFound);
+        }
+        Ok(raw)
+    }
+
+    pub(crate) fn list_items<T: serde::de::DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
+        let mut out = Vec::new();
+        for id in record_ids(&self.conn)? {
+            if id == SYSTEM_RECORD_ID {
+                continue;
+            }
+            let raw = get_record(&self.conn, &self.header.vault_id, &self.keys.k_rec, &id)?;
+            if record_kind(&raw)? == kind {
+                out.push(serde_json::from_slice(&raw)?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn get_item<T: serde::de::DeserializeOwned>(&self, kind: &str, id: &str) -> Result<T> {
+        let raw = self.load_kind(kind, &Self::parse_id(id)?)?;
+        Ok(serde_json::from_slice(&raw)?)
+    }
+
+    /// Create (`existing` = None) or replace a record of `kind`. `make`
+    /// receives the record id (hex) and returns the item to store. Marks the
+    /// vault format v2 (older builds cannot read tagged records).
+    pub(crate) fn put_item<T: Serialize>(&mut self, kind: &str, existing: Option<&str>, make: impl FnOnce(&str) -> T) -> Result<String> {
+        if kind == KIND_LOGIN {
+            return Err(VaultError::PolicyViolation("logins are stored through the entry functions"));
+        }
+        let rid = match existing {
+            Some(id) => {
+                let rid = Self::parse_id(id)?;
+                self.load_kind(kind, &rid)?;
+                rid
+            }
+            None => Self::new_record_id(),
+        };
+        let id_hex = hex::encode(rid);
+        let item = make(&id_hex);
+        let pt = Self::encode_item(kind, &item)?;
+        let mut header = self.header.clone();
+        require_version_2(&mut header);
+        let vid = self.header.vault_id;
+        self.commit(header, self.system.clone(), None, |tx, _, k| put_record(tx, &vid, &k.k_rec, &rid, &pt))?;
+        Ok(id_hex)
+    }
+
+    pub(crate) fn delete_item(&mut self, kind: &str, id: &str) -> Result<()> {
+        self.delete_and_rewrite(kind, id, Vec::new())
+    }
+
+    /// A non-login item as stored: tagged JSON. The item's own fields must
+    /// not collide with the record tag, or the record could no longer be
+    /// identified (and read back) correctly.
+    pub(crate) fn encode_item<T: Serialize>(kind: &str, item: &T) -> Result<Zeroizing<Vec<u8>>> {
+        if kind == KIND_LOGIN {
+            return Err(VaultError::PolicyViolation("logins are stored through the entry functions"));
+        }
+        if serde_json::to_value(item)?.get("kind").is_some() {
+            return Err(VaultError::PolicyViolation("internal: record field name 'kind' is reserved"));
+        }
+        Ok(Zeroizing::new(serde_json::to_vec(&Tagged { kind, item })?))
+    }
+
+    /// A login as stored (no tag).
+    pub(crate) fn encode_entry(e: &Entry) -> Result<Zeroizing<Vec<u8>>> {
+        Ok(Zeroizing::new(serde_json::to_vec(e)?))
+    }
+
+    /// Delete record `id` of `kind` and rewrite other existing records
+    /// (hex id, stored plaintext) in the same atomic commit, so links to the
+    /// deleted record are never left dangling, not even after a crash.
+    pub(crate) fn delete_and_rewrite(&mut self, kind: &str, id: &str, rewrites: Vec<(String, Zeroizing<Vec<u8>>)>) -> Result<()> {
+        let rid = Self::parse_id(id)?;
+        self.load_kind(kind, &rid)?;
+        let mut puts = Vec::with_capacity(rewrites.len());
+        for (other, pt) in rewrites {
+            let oid = Self::parse_id(&other)?;
+            if oid == rid {
+                return Err(VaultError::PolicyViolation("internal: cannot rewrite the record being deleted"));
+            }
+            // Only existing records are rewritten, never created here.
+            get_record(&self.conn, &self.header.vault_id, &self.keys.k_rec, &oid)?;
+            puts.push((oid, pt));
+        }
+        let vid = self.header.vault_id;
+        self.commit(self.header.clone(), self.system.clone(), None, |tx, _, k| {
+            if tx.execute("DELETE FROM records WHERE id = ?1", params![rid.as_slice()])? == 0 {
+                return Err(VaultError::NotFound);
+            }
+            for (oid, pt) in &puts {
+                put_record(tx, &vid, &k.k_rec, oid, pt)?;
+            }
+            Ok(())
+        })
     }
 
     fn parse_id(id: &str) -> Result<Id> {
@@ -1013,17 +1272,24 @@ impl Session {
         Ok(id)
     }
 
-    fn all_entries(&self) -> Result<Vec<Entry>> {
+    pub(crate) fn all_entries(&self) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
         for id in record_ids(&self.conn)? {
-            if id != SYSTEM_RECORD_ID {
-                out.push(self.load_entry(&id)?);
+            if id == SYSTEM_RECORD_ID {
+                continue;
+            }
+            let raw = get_record(&self.conn, &self.header.vault_id, &self.keys.k_rec, &id)?;
+            // Other record kinds (subscriptions, payments...) and kinds from
+            // future versions are skipped, never misread as logins.
+            if record_kind(&raw)? == KIND_LOGIN {
+                out.push(serde_json::from_slice(&raw)?);
             }
         }
         Ok(out)
     }
 
-    pub fn add_entry(&mut self, input: EntryInput) -> Result<String> {
+    pub fn add_entry(&mut self, mut input: EntryInput) -> Result<String> {
+        self.check_login_fields(&mut input, None)?;
         let mut id: Id = crypto::random_array();
         while id == SYSTEM_RECORD_ID {
             id = crypto::random_array();
@@ -1045,9 +1311,10 @@ impl Session {
         self.load_entry(&Self::parse_id(id)?)
     }
 
-    pub fn update_entry(&mut self, id: &str, input: EntryInput) -> Result<()> {
+    pub fn update_entry(&mut self, id: &str, mut input: EntryInput) -> Result<()> {
         let rid = Self::parse_id(id)?;
         let mut e = self.load_entry(&rid)?;
+        self.check_login_fields(&mut input, Some(&e.data))?;
         let t = now();
         if !crypto::ct_eq(e.data.password.as_bytes(), input.password.as_bytes()) {
             e.password_history.insert(0, PasswordHistoryItem { password: e.data.password.clone(), replaced_at: t });
@@ -1059,14 +1326,82 @@ impl Session {
         self.store_entry(&rid, &e)
     }
 
+    /// Deletes a login. The account-to-subscription link lives on the login
+    /// only, so nothing else can be left pointing at it.
     pub fn delete_entry(&mut self, id: &str) -> Result<()> {
         let rid = Self::parse_id(id)?;
-        self.commit(self.header.clone(), self.system.clone(), None, |tx, _, _| {
-            match tx.execute("DELETE FROM records WHERE id = ?1", params![rid.as_slice()])? {
-                0 => Err(VaultError::NotFound),
-                _ => Ok(()),
+        self.delete_and_rewrite(KIND_LOGIN, &hex::encode(rid), Vec::new())
+    }
+
+    /// Validate and normalise the format-v2 login fields. `previous` is the
+    /// stored version (on update): approval dates of related domains come
+    /// from it or from now, never from the caller.
+    fn check_login_fields(&self, input: &mut EntryInput, previous: Option<&EntryInput>) -> Result<()> {
+        const MAX_TAGS: usize = 50;
+        const MAX_TAG_CHARS: usize = 64;
+        const MAX_RELATED: usize = 50;
+        let too_long = |s: &str, max: usize| s.chars().count() > max;
+
+        input.url = input.url.trim().to_string();
+        if too_long(&input.url, 2000) {
+            return Err(VaultError::PolicyViolation("the address is too long"));
+        }
+        input.display_name = input.display_name.trim().to_string();
+        if too_long(&input.display_name, 200) {
+            return Err(VaultError::PolicyViolation("the display name is too long"));
+        }
+
+        let mut tags: Vec<String> = Vec::new();
+        for t in input.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            if too_long(t, MAX_TAG_CHARS) {
+                return Err(VaultError::PolicyViolation("a tag is too long"));
             }
-        })
+            if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
+                tags.push(t.to_string());
+            }
+        }
+        if tags.len() > MAX_TAGS {
+            return Err(VaultError::PolicyViolation("too many tags"));
+        }
+        input.tags = tags;
+
+        input.subscription_id = match input.subscription_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some(s) => {
+                let s = s.to_ascii_lowercase();
+                if s.len() != 32 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(VaultError::PolicyViolation("invalid reference to another item"));
+                }
+                self.get_subscription(&s).map_err(|_| VaultError::PolicyViolation("that subscription no longer exists"))?;
+                Some(s)
+            }
+        };
+
+        let t = now();
+        let mut related: Vec<crate::entry::RelatedDomain> = Vec::new();
+        for r in &input.related_domains {
+            let d = r.domain.trim().trim_end_matches('.').to_ascii_lowercase();
+            let valid = !d.is_empty()
+                && d.len() <= 253
+                && d.split('.').all(|l| {
+                    !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                });
+            if !valid {
+                return Err(VaultError::PolicyViolation("a related site is not a valid host name"));
+            }
+            if related.iter().any(|x| x.domain == d) {
+                continue;
+            }
+            let approved_at = previous
+                .and_then(|p| p.related_domains.iter().find(|x| x.domain == d))
+                .map_or(t, |x| x.approved_at);
+            related.push(crate::entry::RelatedDomain { domain: d, approved_at });
+        }
+        if related.len() > MAX_RELATED {
+            return Err(VaultError::PolicyViolation("too many related sites"));
+        }
+        input.related_domains = related;
+        Ok(())
     }
 
     /// Listing view with weak / reused / expired flags. Passwords are compared
@@ -1102,6 +1437,11 @@ impl Session {
                     weak: !e.data.password.is_empty() && bits < WEAK_BELOW_BITS,
                     reused,
                     expired,
+                    display_name: e.data.display_name.clone(),
+                    url: e.data.url.clone(),
+                    favourite: e.data.favourite,
+                    tags: e.data.tags.clone(),
+                    subscription_id: e.data.subscription_id.clone(),
                 }
             })
             .collect();

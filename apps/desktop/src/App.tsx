@@ -10,13 +10,22 @@ import { UsbScreen } from "./screens/Usb";
 import { SecurityScreen } from "./screens/Security";
 import { BackupsScreen } from "./screens/Backups";
 import { SettingsScreen } from "./screens/Settings";
+import { SubscriptionsScreen } from "./screens/Subscriptions";
+import { PaymentsScreen } from "./screens/Payments";
+import { PaymentMethodsScreen } from "./screens/PaymentMethods";
+import { BrowsersScreen } from "./screens/Browsers";
+import { BrowserPrompts } from "./components/BrowserPrompts";
 import { RollbackAlarm } from "./screens/Integrity";
 
-export type Page = "dashboard" | "vault" | "email" | "passkeys" | "usb" | "security" | "backups" | "settings";
+export type Page = "dashboard" | "vault" | "subscriptions" | "payments" | "methods" | "browsers" | "email" | "passkeys" | "usb" | "security" | "backups" | "settings";
 
 const NAV: { id: Page; label: string; icon: string; m: Maturity }[] = [
   { id: "dashboard", label: "Dashboard", icon: "dashboard", m: "live" },
   { id: "vault", label: "Password Vault", icon: "vault", m: "live" },
+  { id: "subscriptions", label: "Subscriptions", icon: "repeat", m: "live" },
+  { id: "payments", label: "Payments", icon: "receipt", m: "live" },
+  { id: "methods", label: "Payment Methods", icon: "card", m: "live" },
+  { id: "browsers", label: "Browser Extension", icon: "globe", m: "partial" },
   { id: "email", label: "Email Identities", icon: "mail", m: "partial" },
   { id: "passkeys", label: "Passkeys", icon: "passkey", m: "proto" },
   { id: "usb", label: "USB Devices", icon: "usb", m: "live" },
@@ -111,8 +120,13 @@ function Shell({ page, setPage, onLock }: { page: Page; setPage: (p: Page) => vo
       </aside>
       <main className="main" key={pageKey}>
         <RollbackAlarm onResolved={() => setPageKey((k) => k + 1)} />
+        <BrowserPrompts />
         {page === "dashboard" && <Dashboard go={setPage} />}
         {page === "vault" && <VaultScreen />}
+        {page === "subscriptions" && <SubscriptionsScreen openPayments={() => setPage("payments")} />}
+        {page === "payments" && <PaymentsScreen />}
+        {page === "methods" && <PaymentMethodsScreen />}
+        {page === "browsers" && <BrowsersScreen />}
         {page === "email" && <EmailScreen />}
         {page === "passkeys" && <PasskeysScreen />}
         {page === "usb" && <UsbScreen />}

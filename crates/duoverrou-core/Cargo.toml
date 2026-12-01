@@ -11,6 +11,13 @@ getrandom = "0.4.3"
 hex = "0.4.3"
 hkdf = "0.13.0"
 hmac = "0.13.0"
+# Browser channel (Phase 4): AES-256-GCM because the extension uses WebCrypto,
+# which has no ChaCha20-Poly1305; X25519 + HKDF-SHA256 as already used.
+aes-gcm = "=0.11.1"
+x25519-dalek = { version = "=3.0.0", features = ["static_secrets", "zeroize"] }
+# Website matching (decision D2): IDNA normalisation + public-suffix list (built in, no network).
+idna = "=1.1.0"
+psl = "=2.1.269"
 hpke = { version = "=0.15.1", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha", "hkdfsha2"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

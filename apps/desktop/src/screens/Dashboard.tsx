@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, fmtAgo, roleLabel, type Device, type EntrySummary, type SecurityOverview } from "../api";
+import { api, daysUntil, fmtAgo, fmtDay, fmtMoney, fmtMoneyList, roleLabel, type Device, type EntrySummary, type FinanceOverview, type SecurityOverview } from "../api";
+import { relDays } from "../components/finance";
 import { avatarColor, Icon } from "../components/ui";
 import type { Page } from "../App";
 
@@ -8,12 +9,14 @@ export function Dashboard({ go }: { go: (p: Page) => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [sec, setSec] = useState<SecurityOverview | null>(null);
   const [emails, setEmails] = useState(0);
+  const [fin, setFin] = useState<FinanceOverview | null>(null);
 
   useEffect(() => {
     api.entries().then(setEntries).catch(() => {});
     api.devices().then(setDevices).catch(() => {});
     api.security().then(setSec).catch(() => {});
     api.emails().then((e) => setEmails(e.length)).catch(() => {});
+    api.financeOverview().then(setFin).catch(() => {});
   }, []);
 
   const usb = devices.filter((d) => d.role !== "recovery_code" && d.status === "active");
@@ -52,6 +55,8 @@ export function Dashboard({ go }: { go: (p: Page) => void }) {
         <Stat v={sec ? `${sec.score}/100` : "—"} l="Security score" page="security" tone={sec && sec.score < 60 ? "warn" : "ok"} />
       </div>
 
+      {fin && <Reminders fin={fin} go={go} />}
+
       <div className="grid g2">
         <div className="card">
           <h3>Recent activity</h3>
@@ -80,7 +85,7 @@ export function Dashboard({ go }: { go: (p: Page) => void }) {
             <StatusRow ok={!!sec?.has_recovery_usb} title="Recovery USB with encrypted backup" detail={sec?.has_recovery_usb ? "Enrolled" : "Not set up"} onClick={() => go("usb")} />
             <StatusRow ok={!!sec?.has_recovery_code} title="Paper recovery code" detail={sec ? `Created ${sec.recovery_code_age_days} day(s) ago` : ""} onClick={() => go("backups")} />
             <StatusRow ok title="USB removal lock" detail="Active — removing the key locks instantly" onClick={() => go("settings")} />
-            <StatusRow ok={false} warnOnly title="Browser autofill" detail="Extension planned for Phase 3" onClick={() => go("settings")} />
+            <StatusRow ok={false} warnOnly title="Browser autofill" detail="Browser extension: coming in a later phase" onClick={() => go("settings")} />
           </div>
         </div>
       </div>
@@ -94,6 +99,55 @@ function StatusRow({ ok, title, detail, onClick, warnOnly }: { ok: boolean; titl
       <span className={`dot ${ok ? "ok" : warnOnly ? "warn" : "bad"}`} />
       <div style={{ flex: 1 }}><div style={{ fontWeight: 550 }}>{title}</div><div className="small muted">{detail}</div></div>
       <Icon name="arrow" size={16} className="muted" />
+    </div>
+  );
+}
+
+const REMIND_KEY = "duoverrou.reminderDays";
+function readReminderDays(): number {
+  try { const v = Number(localStorage.getItem(REMIND_KEY)); return [1, 3, 7, 14, 30].includes(v) ? v : 7; } catch { return 7; }
+}
+
+/** In-app reminders while the vault is unlocked (decision D8): renewals,
+ *  trial endings, payments to confirm, failed payments, expiring cards. */
+function Reminders({ fin, go }: { fin: FinanceOverview; go: (p: Page) => void }) {
+  const [days, setDays] = useState(readReminderDays);
+  const choose = (d: number) => { setDays(d); try { localStorage.setItem(REMIND_KEY, String(d)); } catch { /* per-device convenience only */ } };
+  const renewals = fin.upcoming.filter((u) => daysUntil(u.date) <= days);
+  const trials = fin.trials_ending.filter((u) => daysUntil(u.date) <= Math.max(days, 3));
+  const items: { key: string; tone: "bad" | "warn" | "ok"; title: string; detail: string; page: Page }[] = [
+    ...fin.payment_failed.length ? [{ key: "pf", tone: "bad" as const, title: `${fin.payment_failed.length} subscription payment${fin.payment_failed.length === 1 ? "" : "s"} failed`, detail: "Check the payment method with the service.", page: "subscriptions" as Page }] : [],
+    ...fin.failed_payments.length ? [{ key: "fp", tone: "bad" as const, title: `${fin.failed_payments.length} failed payment${fin.failed_payments.length === 1 ? "" : "s"}`, detail: "Recorded as failed in Payments.", page: "payments" as Page }] : [],
+    ...fin.awaiting_confirmation.length ? [{ key: "ac", tone: "warn" as const, title: `${fin.awaiting_confirmation.length} payment${fin.awaiting_confirmation.length === 1 ? "" : "s"} to confirm`, detail: "The expected date has passed: mark each as paid or failed.", page: "payments" as Page }] : [],
+    ...trials.map((u) => ({ key: `t${u.id}`, tone: "warn" as const, title: `Free trial ends ${relDays(daysUntil(u.date))}: ${u.name}`, detail: `${fmtDay(u.date)} · then ${fmtMoney(u.amount)} if it turns into a paid plan`, page: "subscriptions" as Page })),
+    ...renewals.map((u) => ({ key: `r${u.id}`, tone: "ok" as const, title: `${u.name} renews ${relDays(daysUntil(u.date))}`, detail: `${fmtDay(u.date)} · ${fmtMoney(u.amount)}`, page: "subscriptions" as Page })),
+    ...fin.cards_expiring.length ? [{ key: "ce", tone: "warn" as const, title: `${fin.cards_expiring.length} payment card${fin.cards_expiring.length === 1 ? "" : "s"} expired or expiring soon`, detail: "Update the card with the services that use it.", page: "methods" as Page }] : [],
+  ];
+  return (
+    <div className="grid g2" style={{ marginBottom: 14 }}>
+      <div className="card clickable" onClick={() => go("subscriptions")}>
+        <h3>Subscriptions</h3>
+        <div className="stat"><div className="v money-v">{fmtMoneyList(fin.monthly_total)}</div><div className="l">per month · {fmtMoneyList(fin.annual_total)} per year</div></div>
+        <div className="small muted" style={{ marginTop: 8 }}>{fin.active_count} active · {fin.trial_count} free trial{fin.trial_count === 1 ? "" : "s"} · {fin.cancelled_count} cancelled</div>
+      </div>
+      <div className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h3 style={{ margin: 0 }}>Reminders</h3>
+          <select className="select" style={{ width: "auto" }} value={days} onChange={(e) => choose(+e.target.value)} title="How far ahead to remind you of renewals">
+            {[1, 3, 7, 14, 30].map((d) => <option key={d} value={d}>{d === 1 ? "1 day ahead" : `${d} days ahead`}</option>)}
+          </select>
+        </div>
+        {items.length === 0 && <p className="muted small">Nothing needs your attention.</p>}
+        <div className="list">
+          {items.map((i) => (
+            <div key={i.key} className="list-row clickable" onClick={() => go(i.page)}>
+              <span className={`dot ${i.tone}`} />
+              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 550 }}>{i.title}</div><div className="small muted">{i.detail}</div></div>
+              <Icon name="arrow" size={16} className="muted" />
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
